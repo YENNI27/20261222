@@ -1,0 +1,2258 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>教育科技系 3D 線上展覽</title>
+    <!-- 載入 Tailwind CSS 與 Three.js -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", sans-serif;
+            background-color: #1e293b;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            position: relative;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        /* 準星 */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 10px;
+            height: 10px;
+            border: 2px solid rgba(255, 255, 255, 0.9);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            box-shadow: 0 0 6px rgba(56, 189, 248, 0.8);
+            z-index: 15;
+        }
+        /* 玻璃擬態卡片 (藍灰色調) */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.82);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        }
+        /* 答題回饋動畫 */
+        @keyframes quiz-bounce {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.04); }
+        }
+        @keyframes quiz-shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-6px); }
+            40%, 80% { transform: translateX(6px); }
+        }
+        .animate-quiz-correct { animation: quiz-bounce 0.45s ease; }
+        .animate-quiz-wrong { animation: quiz-shake 0.45s ease; }
+        /* 撒花畫布 */
+        #confetti-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+        }
+        /* 自訂捲軸 */
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.5); border-radius: 999px; }
+
+        /* 數位閱讀體驗站：立體翻書樣式 */
+        .book-wrapper {
+            perspective: 1800px;
+        }
+        .book-frame {
+            background: linear-gradient(135deg, #5c3a21 0%, #3e2715 100%);
+            box-shadow: 0 24px 60px rgba(0,0,0,0.65), inset 0 0 0 2px rgba(255,215,150,0.18);
+        }
+        .book-page {
+            background: #fdf6e3;
+            color: #2c1f14;
+            font-family: Georgia, "Noto Serif TC", "PMingLiU", serif;
+            transition: transform 0.35s ease, opacity 0.25s ease;
+        }
+        .book-page-left {
+            background: linear-gradient(90deg, #f3e8d2 0%, #fdf6e3 75%, #e6d7bd 100%);
+            border-right: 1px solid rgba(92, 58, 33, 0.25);
+        }
+        .book-page-right {
+            background: linear-gradient(270deg, #f3e8d2 0%, #fdf6e3 75%, #e6d7bd 100%);
+            border-left: 1px solid rgba(92, 58, 33, 0.25);
+        }
+        /* 真實書頁從中縫掀開翻頁的 3D 動畫 */
+        .book-page-left { transform-origin: right center; }
+        .book-page-right { transform-origin: left center; }
+        @keyframes real-flip-right-out {
+            0% { transform: perspective(1600px) rotateY(0deg); box-shadow: inset 12px 0 24px rgba(0,0,0,0.08); opacity: 1; }
+            50% { transform: perspective(1600px) rotateY(-65deg) skewY(-2deg); box-shadow: -18px 0 36px rgba(0,0,0,0.28); opacity: 0.85; }
+            100% { transform: perspective(1600px) rotateY(0deg); box-shadow: none; opacity: 1; }
+        }
+        @keyframes real-flip-left-out {
+            0% { transform: perspective(1600px) rotateY(0deg); box-shadow: inset -12px 0 24px rgba(0,0,0,0.08); opacity: 1; }
+            50% { transform: perspective(1600px) rotateY(65deg) skewY(2deg); box-shadow: 18px 0 36px rgba(0,0,0,0.28); opacity: 0.85; }
+            100% { transform: perspective(1600px) rotateY(0deg); box-shadow: none; opacity: 1; }
+        }
+        .flip-anim-next .book-page-right { animation: real-flip-right-out 0.55s cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+        .flip-anim-prev .book-page-left { animation: real-flip-left-out 0.55s cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+    </style>
+</head>
+<body class="text-slate-100">
+    <!-- 撒花特效 Canvas -->
+    <canvas id="confetti-canvas"></canvas>
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container">
+        <div id="crosshair" class="hidden"></div>
+    </div>
+
+    <!-- 開始覆蓋畫面 -->
+    <div id="start-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/90 backdrop-blur-md p-4">
+        <div class="glass-panel max-w-lg w-full rounded-3xl p-7 text-center border border-slate-500/40">
+            <div class="inline-block px-4 py-1 rounded-full bg-sky-500/20 text-sky-300 text-xs font-bold tracking-wider mb-3 border border-sky-400/30">
+                DEPARTMENT OF EDUCATIONAL TECHNOLOGY
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-white mb-3">教育科技系 3D 線上展覽</h1>
+            <p class="text-slate-300 text-sm sm:text-base leading-relaxed mb-5">
+                歡迎來到現代藍灰色調 3D 虛擬展廳！<br>
+                請先完成入口右側的<strong>「快問快答機台」</strong>解鎖閘門，即可自由探索三大主題展示櫃、9 件互動展品、空中火箭飛船，以及神秘的<strong>隱藏密室</strong>！
+            </p>
+            <div class="grid grid-cols-2 gap-3 text-left text-xs text-slate-300 bg-slate-800/70 rounded-2xl p-4 mb-6 border border-slate-600/40">
+                <div><strong class="text-sky-300">💻 電腦操作：</strong><br>WASD / 方向鍵移動<br>按住滑鼠拖曳轉動視角</div>
+                <div><strong class="text-sky-300">📱 手機操作：</strong><br>左下虛擬方向鍵移動<br>滑動畫面轉向 / 輕點展品</div>
+            </div>
+            <button id="btn-start" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-base shadow-lg shadow-sky-900/40 transition transform active:scale-95">
+                進入 3D 展廳
+            </button>
+        </div>
+    </div>
+
+    <!-- 頂部 HUD -->
+    <div id="hud-top" class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none hidden">
+        <div class="glass-panel rounded-2xl px-4 py-2 pointer-events-auto flex items-center gap-3">
+            <div>
+                <h2 class="text-xs sm:text-sm font-bold text-white leading-tight">教育科技系 3D 展覽</h2>
+                <p id="status-text" class="text-[11px] text-sky-300">請先挑戰右側遊戲機台解鎖展區</p>
+            </div>
+            <div class="h-6 w-px bg-slate-600"></div>
+            <div class="flex items-center gap-2 text-xs">
+                <span id="gift-badge" class="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/30 font-semibold">🎁 0/3</span>
+                <span id="key-badge" class="hidden px-2.5 py-1 rounded-xl bg-yellow-500/25 text-yellow-200 border border-yellow-400/50 font-semibold">🔑 已獲得鑰匙</span>
+            </div>
+        </div>
+
+        <!-- 主題導覽傳送 -->
+        <div class="glass-panel rounded-2xl p-1.5 pointer-events-auto flex items-center gap-1 flex-wrap">
+            <button data-zone="vr" class="btn-teleport px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600/30 hover:bg-sky-500/50 text-sky-200 transition">VR/AR 展區</button>
+            <button data-zone="ai" class="btn-teleport px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600/30 hover:bg-emerald-500/50 text-emerald-200 transition">AI 適性化</button>
+            <button data-zone="game" class="btn-teleport px-3 py-1.5 rounded-xl text-xs font-semibold bg-orange-600/30 hover:bg-orange-500/50 text-orange-200 transition">遊戲化設計</button>
+        </div>
+    </div>
+
+    <!-- 入場闖關提示橫幅 -->
+    <div id="gate-banner" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-20 hidden max-w-[92vw]">
+        <div class="glass-panel rounded-2xl px-5 py-3 flex items-center gap-3 border border-sky-400/50">
+            <span class="text-xl">🎮</span>
+            <div class="text-xs sm:text-sm text-slate-200">
+                點擊右側的<strong>藍色遊戲機台</strong>，或按按鈕開始通關解鎖展區！
+            </div>
+            <button id="btn-open-quiz" class="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold shrink-0 transition">
+                開始闖關
+            </button>
+        </div>
+    </div>
+
+    <!-- 手機虛擬方向鍵 -->
+    <div id="mobile-controls" class="fixed bottom-5 left-5 z-20 hidden grid grid-cols-3 gap-1.5">
+        <div></div>
+        <button data-key="KeyW" class="btn-move w-12 h-12 rounded-2xl glass-panel text-white font-bold text-lg active:bg-sky-500/50">▲</button>
+        <div></div>
+        <button data-key="KeyA" class="btn-move w-12 h-12 rounded-2xl glass-panel text-white font-bold text-lg active:bg-sky-500/50">◀</button>
+        <button data-key="KeyS" class="btn-move w-12 h-12 rounded-2xl glass-panel text-white font-bold text-lg active:bg-sky-500/50">▼</button>
+        <button data-key="KeyD" class="btn-move w-12 h-12 rounded-2xl glass-panel text-white font-bold text-lg active:bg-sky-500/50">▶</button>
+    </div>
+
+    <!-- 通用訊息提示 Toast -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 hidden pointer-events-none">
+        <div id="toast-inner" class="glass-panel rounded-2xl px-5 py-2.5 text-sm font-semibold text-white border border-sky-400/50 shadow-xl"></div>
+    </div>
+
+    <!-- 展品 / 主題 / 密室 / 火箭飛船 詳情彈窗 -->
+    <div id="info-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+        <div class="glass-panel max-w-lg w-full max-h-[85vh] overflow-y-auto custom-scroll rounded-3xl p-6 border border-slate-400/40 relative">
+            <button id="btn-close-modal" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-slate-700/80 hover:bg-slate-600 text-slate-200 flex items-center justify-center font-bold transition">✕</button>
+            <div id="modal-tag" class="inline-block px-3 py-1 rounded-full text-xs font-bold mb-2 bg-sky-500/20 text-sky-300 border border-sky-400/30">標籤</div>
+            <h3 id="modal-title" class="text-xl sm:text-2xl font-extrabold text-white mb-3 pr-8">標題</h3>
+            <p id="modal-desc" class="text-slate-200 text-sm leading-relaxed mb-4">描述內容</p>
+            <div id="modal-highlights-wrap" class="bg-slate-800/75 rounded-2xl p-4 mb-4 border border-slate-600/40">
+                <h4 class="text-xs font-bold text-sky-300 uppercase tracking-wider mb-2">✨ 核心亮點與應用</h4>
+                <ul id="modal-highlights" class="list-disc list-inside text-xs sm:text-sm text-slate-200 space-y-1.5"></ul>
+            </div>
+            <div id="modal-course-wrap" class="text-xs text-slate-300 bg-slate-900/60 rounded-xl px-4 py-2.5 border border-slate-700/60">
+                <span class="font-bold text-amber-300">📚 相關課程：</span><span id="modal-course"></span>
+            </div>
+            <button id="btn-modal-ok" class="mt-5 w-full py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm transition">
+                我知道了
+            </button>
+        </div>
+    </div>
+
+    <!-- 入場快問快答遊戲彈窗 -->
+    <div id="quiz-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+        <div class="glass-panel max-w-md w-full rounded-3xl p-6 border border-sky-400/50 relative">
+            <button id="btn-close-quiz" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm">✕</button>
+            <div class="text-xs font-bold text-sky-300 mb-1" id="quiz-progress">第 1 / 3 題</div>
+            <h3 class="text-lg font-extrabold text-white mb-4" id="quiz-question">題目載入中...</h3>
+            <div id="quiz-options" class="space-y-2.5"></div>
+            <div id="quiz-feedback" class="mt-4 text-xs font-bold text-center hidden"></div>
+        </div>
+    </div>
+
+    <!-- 隨機驚喜考題機器人彈窗 -->
+    <div id="surprise-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+        <div class="glass-panel max-w-md w-full rounded-3xl p-6 border border-amber-400/50 relative">
+            <div class="flex items-center gap-2 mb-2">
+                <span class="text-2xl">🤖</span>
+                <span class="text-xs font-bold px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">驚喜考題挑戰（答對送 3D 禮物）</span>
+            </div>
+            <h3 class="text-base sm:text-lg font-extrabold text-white mb-4" id="surprise-question">題目</h3>
+            <div id="surprise-options" class="space-y-2.5"></div>
+            <div id="surprise-feedback" class="mt-4 text-xs font-bold text-center hidden"></div>
+        </div>
+    </div>
+
+    <!-- 互動留言板輸入彈窗 -->
+    <div id="feedback-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
+        <div class="glass-panel max-w-md w-full rounded-3xl p-6 border border-sky-400/50 relative">
+            <button id="btn-close-feedback" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm">✕</button>
+            <div class="text-xs font-bold text-sky-300 mb-1">💬 參觀者靈感與回饋牆</div>
+            <h3 class="text-lg font-extrabold text-white mb-2">貼上你的 3D 漂浮便利貼</h3>
+            <p class="text-xs text-slate-300 mb-4">輸入想說的話，送出後它就會飛到前方的 3D 留言板上輕輕漂浮喔！</p>
+            <textarea id="feedback-input" rows="3" maxlength="36" placeholder="例如：我覺得 VR 沙盤跟藍色機器人超酷！（最多 36 字）" class="w-full rounded-2xl bg-slate-900/80 border border-slate-600 focus:border-sky-400 focus:outline-none p-3 text-sm text-white placeholder-slate-400 mb-3 resize-none"></textarea>
+            <div class="flex items-center justify-between gap-2 mb-4">
+                <span class="text-xs text-slate-300">選擇顏色：</span>
+                <div class="flex gap-2" id="feedback-colors">
+                    <button type="button" data-bg="#fef08a" data-tx="#0f172a" class="fb-color w-7 h-7 rounded-full bg-yellow-200 ring-2 ring-white transition"></button>
+                    <button type="button" data-bg="#bae6fd" data-tx="#0f172a" class="fb-color w-7 h-7 rounded-full bg-sky-200 opacity-70 hover:opacity-100 transition"></button>
+                    <button type="button" data-bg="#bbf7d0" data-tx="#0f172a" class="fb-color w-7 h-7 rounded-full bg-emerald-200 opacity-70 hover:opacity-100 transition"></button>
+                    <button type="button" data-bg="#fecdd3" data-tx="#0f172a" class="fb-color w-7 h-7 rounded-full bg-rose-200 opacity-70 hover:opacity-100 transition"></button>
+                </div>
+            </div>
+            <button id="btn-submit-feedback" class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold text-sm shadow-lg transition">
+                ✨ 發送便利貼到留言板
+            </button>
+        </div>
+    </div>
+
+    <!-- 數位閱讀體驗站：立體翻書互動彈窗 -->
+    <div id="ebook-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-6">
+        <div class="book-wrapper w-full max-w-4xl">
+            <div class="book-frame rounded-2xl p-2.5 sm:p-4 relative">
+                <button id="btn-close-ebook" class="absolute -top-3 -right-3 w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-amber-100 border border-amber-200/40 flex items-center justify-center font-bold shadow-lg z-10 transition">✕</button>
+
+                <!-- 雙頁展開書本容器 -->
+                <div id="book-spread" class="grid grid-cols-1 sm:grid-cols-2 rounded-xl overflow-hidden shadow-inner min-h-[390px] sm:min-h-[440px]">
+                    <!-- 左頁 -->
+                    <div id="book-left-page" class="book-page book-page-left p-6 sm:p-8 flex flex-col justify-between cursor-pointer" title="點擊翻到上一頁">
+                        <div>
+                            <div class="text-[11px] tracking-widest uppercase text-amber-800/70 font-semibold border-b border-amber-900/20 pb-1.5 mb-4" id="book-left-header">教育科技系・數位典藏</div>
+                            <div class="flex items-center gap-3 mb-3">
+                                <div id="book-left-icon" class="w-11 h-11 rounded-2xl bg-amber-900/10 border border-amber-800/20 flex items-center justify-center text-2xl shrink-0">📘</div>
+                                <h3 class="text-xl sm:text-2xl font-bold text-stone-900 leading-tight" id="book-left-title">標題</h3>
+                            </div>
+                            <p class="text-sm sm:text-[15px] leading-7 text-stone-800 whitespace-pre-line" id="book-left-body">內容</p>
+                            <div id="book-left-cards" class="mt-4 grid grid-cols-2 gap-2"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-xs text-stone-600 pt-4 border-t border-amber-900/15">
+                            <span id="book-left-tip">← 點擊左頁翻回</span>
+                            <span id="book-left-num" class="font-bold">1</span>
+                        </div>
+                    </div>
+
+                    <!-- 右頁 -->
+                    <div id="book-right-page" class="book-page book-page-right p-6 sm:p-8 flex flex-col justify-between cursor-pointer" title="點擊翻到下一頁">
+                        <div>
+                            <div class="text-[11px] tracking-widest uppercase text-amber-800/70 font-semibold border-b border-amber-900/20 pb-1.5 mb-4" id="book-right-header">EdTech Interactive Reader</div>
+                            <div class="flex items-center gap-3 mb-3">
+                                <div id="book-right-icon" class="w-11 h-11 rounded-2xl bg-amber-900/10 border border-amber-800/20 flex items-center justify-center text-2xl shrink-0">✨</div>
+                                <h3 class="text-xl sm:text-2xl font-bold text-stone-900 leading-tight" id="book-right-title">標題</h3>
+                            </div>
+                            <p class="text-sm sm:text-[15px] leading-7 text-stone-800 whitespace-pre-line" id="book-right-body">內容</p>
+                            <div id="book-right-cards" class="mt-4 grid grid-cols-2 gap-2"></div>
+                            <div id="book-right-quote" class="mt-4 p-3 rounded-lg bg-amber-900/10 border-l-4 border-amber-700 text-xs sm:text-sm italic text-stone-700"></div>
+                        </div>
+                        <div class="flex items-center justify-between text-xs text-stone-600 pt-4 border-t border-amber-900/15">
+                            <span id="book-right-num" class="font-bold">2</span>
+                            <span id="book-right-tip">點擊右頁翻頁 →</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 底部翻頁控制列 -->
+                <div class="mt-3 flex items-center justify-between gap-2 px-1">
+                    <button id="btn-book-prev" class="px-4 py-1.5 rounded-lg bg-amber-100/15 hover:bg-amber-100/25 text-amber-100 text-xs sm:text-sm font-semibold border border-amber-200/30 disabled:opacity-35 transition">
+                        ◀ 上一頁
+                    </button>
+                    <span id="book-page-indicator" class="text-xs text-amber-100/85 font-semibold tracking-wider">第 1 / 3 跨頁</span>
+                    <button id="btn-book-next" class="px-4 py-1.5 rounded-lg bg-amber-100/15 hover:bg-amber-100/25 text-amber-100 text-xs sm:text-sm font-semibold border border-amber-200/30 disabled:opacity-35 transition">
+                        下一頁 ▶
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 教育科技配對遊戲互動彈窗 -->
+    <div id="match-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        <div class="glass-panel max-w-2xl w-full max-h-[88vh] overflow-y-auto custom-scroll rounded-3xl p-6 border border-indigo-400/50 relative">
+            <button id="btn-close-match" class="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm transition">✕</button>
+            <div class="flex items-center justify-between gap-2 pr-8 mb-2">
+                <div class="text-xs font-bold px-3 py-1 rounded-full bg-indigo-500/25 text-indigo-300 border border-indigo-400/30">🧩 展覽知識配對挑戰</div>
+                <div id="match-score" class="text-xs font-bold text-amber-300">已完成：0 / 6</div>
+            </div>
+            <h3 class="text-lg sm:text-xl font-extrabold text-white mb-1">把「展品概念」與「核心功能」連起來！</h3>
+            <p class="text-xs text-slate-300 mb-4">先點選左側一項展品，再點選右側對應的說明即可配對。</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div id="match-left-col" class="space-y-2"></div>
+                <div id="match-right-col" class="space-y-2"></div>
+            </div>
+            <div id="match-feedback" class="mt-4 text-xs font-bold text-center hidden"></div>
+            <div class="mt-4 flex justify-end gap-2">
+                <button id="btn-reset-match" class="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold transition">重新洗牌</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* =========================================================
+           1. 資料定義：展品、導覽機器人、題庫、小知識
+           ========================================================= */
+        const EXHIBITS = [
+            // VR/AR 主題（左展區）
+            {
+                id: 'vr_headset', theme: 'vr', tag: 'VR/AR 沉浸式學習', color: 0x38bdf8, hex: '#0284c7',
+                pos: [-11.5, 0, 0.2], title: 'VR 頭戴式沉浸裝置',
+                desc: '透過雙眼立體成像與六自由度追蹤，讓學生身歷其境進入歷史現場、太空站或人體器官內部進行安全且高效的探索學習。',
+                highlights: ['高危險實驗模擬（化學反應、臨床手術）', '跨時空文化遺產虛擬導覽', '降低學習焦慮並提升情境記憶保留率'],
+                course: '虛擬實境教材開發、3D 互動媒體設計'
+            },
+            {
+                id: 'ar_sandbox', theme: 'vr', tag: 'VR/AR 沉浸式學習', color: 0x0ea5e9, hex: '#0369a1',
+                pos: [-11.5, 0, -2.5], title: 'AR 全息投影沙盤',
+                desc: '結合擴增實境與實體沙盤，只要在真實空間中撥動沙子或移動標記卡，就能即時疊加地形等高線、水流模擬或建築結構圖層。',
+                highlights: ['虛實整合的直覺式動手操作', '即時投影降雨與地理變化模擬', '非常適合自然科學與防災教育'],
+                course: '擴增實境應用、互動裝置與多媒體實作'
+            },
+            {
+                id: 'vr_controller', theme: 'vr', tag: 'VR/AR 沉浸式學習', color: 0x7dd3fc, hex: '#0284c7',
+                pos: [-11.5, 0, -5.2], title: '3D 空間體感控制器',
+                desc: '具備觸覺回饋與精密動作捕捉的體感手柄，將學習者真實的手部抓握、旋轉與繪圖動作同步帶入虛擬世界。',
+                highlights: ['震動回饋模擬真實材質阻力', '支援多人連線協作拼裝任務', '提升空間幾何與技能實作表現'],
+                course: '人機互動設計 (HCI)、體感運算概論'
+            },
+            // AI 主題（後展區）
+            {
+                id: 'ai_core', theme: 'ai', tag: 'AI 適性化教學', color: 0x34d399, hex: '#059669',
+                pos: [-3.2, 0, -11.5], title: 'AI 神經網路核心',
+                desc: '模擬教育 AI 如何透過深度學習分析學生的答題脈絡與知識斷點，動態生成最適合每個人步調的個人化學習路徑。',
+                highlights: ['自動診斷迷思概念並即時補救', '依據認知負荷動態調整題目難度', '實現真正的「因材施教」適性化教育'],
+                course: '人工智慧與教育應用、機器學習導論'
+            },
+            {
+                id: 'ai_tutor', theme: 'ai', tag: 'AI 適性化教學', color: 0x10b981, hex: '#047857',
+                pos: [0, 0, -11.5], title: '智慧對話導師終端機',
+                desc: '結合大型語言模型 (LLM) 的 24 小時虛擬助教，能以蘇格拉底式提問引導學生自己想出答案，而非直接給標準解答。',
+                highlights: ['自然語言即時互動與多國語言練習', '引導式提示培養高層次批判思考', '減輕教師重複性答疑與批改負擔'],
+                course: '自然語言處理應用、智慧學習環境設計'
+            },
+            {
+                id: 'ai_analytics', theme: 'ai', tag: 'AI 適性化教學', color: 0x6ee7b7, hex: '#059669',
+                pos: [3.2, 0, -11.5], title: '學習數據分析長條圖',
+                desc: '透過學習分析儀表板視覺化呈現學生的專注度、作答時間與合作互動頻率，協助教師在問題發生前即時介入輔導。',
+                highlights: ['早期預警學習落後與中輟風險', '量化評估教材成效與教學策略', '結合 xAPI 追蹤跨平台學習軌跡'],
+                course: '學習分析與教育資料探勘、視覺化資訊設計'
+            },
+            // 遊戲化主題（右展區）
+            {
+                id: 'game_pad', theme: 'game', tag: '遊戲化與互動設計', color: 0xf97316, hex: '#ea580c',
+                pos: [11.5, 0, -5.2], title: '遊戲手把互動原型',
+                desc: '探討如何將直覺的操作回饋、關卡節奏與微互動融入教育軟體，讓枯燥的練習轉化為充滿樂趣的解謎挑戰。',
+                highlights: ['符合人因工學的互動介面原型', '即時視聽回饋維持學習者專注', '結合心流理論 (Flow) 設計難度曲線'],
+                course: '遊戲化教學設計、使用者經驗 (UX) 設計'
+            },
+            {
+                id: 'game_blocks', theme: 'game', tag: '遊戲化與互動設計', color: 0xfb923c, hex: '#c2410c',
+                pos: [11.5, 0, -2.5], title: '互動式任務積木塔',
+                desc: '將複雜的學科知識拆解為如積木般可組裝的學習任務，學生透過完成前置關卡逐步解鎖更高階的專題挑戰。',
+                highlights: ['鷹架式任務拆解降低學習門檻', '支援團隊合作分工與同儕互評', '從外在積分逐步引導至內在學習動機'],
+                course: '數位遊戲式學習、專題導向學習 (PBL) 設計'
+            },
+            {
+                id: 'game_trophy', theme: 'game', tag: '遊戲化與互動設計', color: 0xfbbf24, hex: '#d97706',
+                pos: [11.5, 0, 0.2], title: '成就徽章與獎勵獎盃',
+                desc: '以多元成就系統取代單一分數排名，肯定學生在創意發想、堅持不懈與幫助同儕等不同面向的成長與貢獻。',
+                highlights: ['數位微證書與區塊鏈學習履歷', '鼓勵試錯與成長型思維 (Growth Mindset)', '視覺化紀錄學習旅程的每個里程碑'],
+                course: '教育評量與回饋設計、學習動機心理學'
+            }
+        ];
+
+        const THEME_GUIDES = {
+            vr: {
+                tag: '展區導覽機器人｜VR/AR 沉浸式學習',
+                title: '歡迎來到 VR/AR 沉浸式學習展區！',
+                desc: '本展區展示了如何透過虛擬實境與擴增實境打破教室的空間限制。您可以點擊旁邊的三件展品：VR 頭戴裝置、AR 全息投影沙盤與 3D 體感控制器，了解沉浸式教材的開發與應用。',
+                highlights: ['聽完介紹後我會退到旁邊，不擋住您欣賞展品', '點擊展台上的發光模型即可查看詳細課程資訊'],
+                course: 'XR 互動教材開發專題',
+                color: 0x38bdf8, startPos: [-9.2, 0, -2.5], sidePos: [-10.2, 0, 2.5], rotY: Math.PI / 2
+            },
+            ai: {
+                tag: '展區導覽機器人｜AI 適性化教學',
+                title: '歡迎來到 AI 適性化教學展區！',
+                desc: '人工智慧正在重新定義「因材施教」。這裡有三件核心展品：AI 神經網路核心、智慧對話導師終端機，以及學習數據分析長條圖，帶您看見 AI 如何成為師生的最佳夥伴。',
+                highlights: ['聽完介紹後我會退到旁邊，讓展品一覽無遺', '試著比較 LLM 導師與傳統題庫系統的差異'],
+                course: '人工智慧與教育應用',
+                color: 0x10b981, startPos: [0, 0, -9.2], sidePos: [-8.2, 0, -9.2], rotY: 0
+            },
+            game: {
+                tag: '展區導覽機器人｜遊戲化與互動設計',
+                title: '歡迎來到遊戲化與互動設計展區！',
+                desc: '學習也可以像玩遊戲一樣令人著迷！本展區包含遊戲手把互動原型、任務積木塔與成就獎盃，探討如何運用心流理論、即時回饋與多元徽章提升學習動機。',
+                highlights: ['聽完介紹後我會退到外側，方便您自由操作', '別忘了到右側書櫃旁體驗會翻頁的數位閱讀站'],
+                course: '遊戲化教學與 UX 設計',
+                color: 0xf97316, startPos: [9.2, 0, -2.5], sidePos: [10.2, 0, 2.5], rotY: -Math.PI / 2
+            }
+        };
+
+        const QUIZ_DATA = [
+            {
+                q: '教育科技 (EdTech) 最核心的設計理念為何？',
+                options: ['將紙本課本原封不動掃描成 PDF', '以學習者為中心，結合科技與教學設計提升成效', '盡可能用最昂貴的硬體設備填滿教室'],
+                ans: 1
+            },
+            {
+                q: 'VR（虛擬實境）最適合應用於下列哪一種教學情境？',
+                options: ['單純背誦英文單字表', '高風險手術模擬或歷史古蹟沉浸式探索', '列印紙本考卷'],
+                ans: 1
+            },
+            {
+                q: '好的「遊戲化學習」設計主要希望達成什麼目標？',
+                options: ['讓學生只追求分數排名而忽略內容', '透過適度挑戰、即時回饋與成就感提升內在動機', '完全取代教師與教材'],
+                ans: 1
+            }
+        ];
+
+        const SURPRISE_QUESTIONS = [
+            {
+                q: 'AR 全息投影沙盤主要透過什麼特色來幫助學生理解地形變化？',
+                options: ['單向播放預錄好的地理紀錄片', '虛實整合的直覺操作與即時等高線疊加模擬', '要求學生用文字默寫地圖座標'],
+                ans: 1
+            },
+            {
+                q: '智慧對話導師（LLM 虛擬助教）採用「蘇格拉底式提問」的目的為何？',
+                options: ['直接給出標準答案讓學生快速抄寫', '透過層層反問與提示，引導學生自行推理思考', '增加學生的閱讀字數以拖延時間'],
+                ans: 1
+            },
+            {
+                q: '在學習數據分析儀表板中，追蹤學習行為最重要的價值是什麼？',
+                options: ['提早預警學習斷點，協助教師即時介入輔導', '用來淘汰成績較差的學生', '只為了美化網頁視覺效果'],
+                ans: 0
+            },
+            {
+                q: '根據心理學的「心流 (Flow)」理論，遊戲化關卡應如何設計？',
+                options: ['讓所有題目都簡單到不用思考', '讓挑戰難度與學習者當下能力保持動態平衡', '把難度調到最高以測試學生挫折容忍度'],
+                ans: 1
+            },
+            {
+                q: '教育科技中的「成就徽章系統」相較於傳統單一分數，有何優勢？',
+                options: ['能肯定創意、合作與堅持等多元面向的成長', '完全不需要任何評量標準', '會讓學生更害怕犯錯'],
+                ans: 0
+            },
+            {
+                q: '3D 空間體感控制器搭配 VR 學習時，能為學生帶來什麼額外助益？',
+                options: ['完全取代手寫筆記', '透過觸覺回饋與手部動作捕捉強化實作與空間感', '降低螢幕的解析度需求'],
+                ans: 1
+            }
+        ];
+
+        const DRONE_TIPS = [
+            '💡 小知識：教育科技系不只是寫程式，也重視「教育心理學」與「多媒體設計」！',
+            '🔑 探索提示：聽說後方左側的教材書架角落，藏著一把閃閃發光的金色鑰匙喔！',
+            '📚 互動推薦：後方右側書櫃旁有「數位閱讀體驗站」，可以像真書一樣一頁頁翻閱！',
+            '💬 留個言吧：左側書櫃旁有 3D 留言板，打上你想說的話就會變成便利貼飛上去漂浮喔！'
+        ];
+
+        // 配對遊戲題庫（緊扣展廳三大主題與展品內容）
+        const MATCH_PAIRS = [
+            { id: 'vr', term: 'VR 頭戴式沉浸裝置', def: '模擬高風險手術或虛擬歷史現場導覽' },
+            { id: 'ar', term: 'AR 全息投影沙盤', def: '撥動實體沙子即時疊加地形與水流模擬' },
+            { id: 'ai_core', term: 'AI 神經網路核心', def: '診斷知識斷點並動態調整個人化路徑' },
+            { id: 'ai_tutor', term: '智慧對話導師終端機', def: '透過蘇格拉底式提問引導學生自行推理' },
+            { id: 'blocks', term: '互動式任務積木塔', def: '鷹架式拆解複雜知識以降低學習門檻' },
+            { id: 'trophy', term: '成就徽章與獎勵獎盃', def: '以多元成就系統肯定創意、合作與堅持' }
+        ];
+        let matchSelectedLeft = null;
+        let matchMatchedIds = [];
+
+        // 數位閱讀體驗站：擬真翻書內容（共 5 個雙頁跨頁 = 10 頁，含圖示徽章與重點小卡）
+        const EBOOK_SPREADS = [
+            {
+                left: {
+                    header: '第一章・起源與核心',
+                    icon: '📘',
+                    title: '什麼是教育科技？',
+                    body: '教育科技（EdTech）並不只是把電腦或平板搬進教室。\n它的核心在於「以學習者為中心」，透過系統化教學設計結合多媒體、人工智慧與互動媒介，幫助每個人更有效率地理解複雜知識。',
+                    cards: [
+                        { icon: '🎯', label: '教學設計', sub: '學習目標導向' },
+                        { icon: '🛠️', label: '科技媒介', sub: 'XR / AI / 互動' }
+                    ],
+                    num: 1
+                },
+                right: {
+                    header: 'Chapter 1・Core Philosophy',
+                    icon: '🧭',
+                    title: '從單向講授到互動體驗',
+                    body: '傳統課本以線性文字為主，而數位教材能根據學生的疑問即時呈現 3D 模型、模擬實驗與動畫解說。\n本展廳中的 VR 沙盤、AI 對話導師與遊戲化任務塔，正是將抽象理論轉化為「可體驗知識」的實踐。',
+                    cards: [
+                        { icon: '🥽', label: '情境模擬', sub: '做中學記憶更深' },
+                        { icon: '📊', label: '即時回饋', sub: '看見學習軌跡' }
+                    ],
+                    quote: '「好的科技會隱身在學習背後，讓學生看見的是探索的樂趣。」',
+                    num: 2
+                }
+            },
+            {
+                left: {
+                    header: '第二章・數位閱讀設計',
+                    icon: '📖',
+                    title: '互動電子書的四個關鍵',
+                    body: '一本優秀的教育電子書，兼顧視覺美感與認知負荷，讓閱讀變得既輕鬆又深刻：',
+                    cards: [
+                        { icon: '🎨', label: '視覺階層', sub: '留白與清晰字級' },
+                        { icon: '✅', label: '即時檢核', sub: '段落小測驗' },
+                        { icon: '🔊', label: '多模態輔助', sub: '語音朗讀與註解' },
+                        { icon: '♿', label: '無障礙友善', sub: '字體與對比調整' }
+                    ],
+                    num: 3
+                },
+                right: {
+                    header: 'Chapter 2・Interactive Reading',
+                    icon: '🧠',
+                    title: '紙本感與數位力的平衡',
+                    body: '這座「數位閱讀體驗站」保留了紙本的翻頁節奏、米黃紙張色溫與中縫陰影。\n研究指出，類似紙本的「空間記憶線索」（例如記得某段話在左頁下方），能有效提升深度閱讀的理解與記憶保留率。',
+                    cards: [],
+                    quote: '「翻開的不只是頁面，而是連接想像與知識的空間。」',
+                    num: 4
+                }
+            },
+            {
+                left: {
+                    header: '第三章・AI 素養與思考',
+                    icon: '🤖',
+                    title: '與 AI 協作而非依賴',
+                    body: '在大型語言模型（LLM）普及的時代，學習者最需要的不再是死背標準答案，而是「提出好問題」與「查核資訊真偽」的能力。',
+                    cards: [
+                        { icon: '💬', label: '提問力', sub: '精準描述問題脈絡' },
+                        { icon: '🔍', label: '思辨力', sub: '查證 AI 生成內容' }
+                    ],
+                    num: 5
+                },
+                right: {
+                    header: 'Chapter 3・AI Literacy',
+                    icon: '💡',
+                    title: '蘇格拉底式 AI 導師',
+                    body: '教育科技系設計的 AI 助教不會直接給答案，而是透過層層反問、提示與類比，陪伴學生一步步推理出自己的見解。',
+                    cards: [
+                        { icon: '⏱️', label: '24/7 陪伴', sub: '隨時隨地討論' },
+                        { icon: '🧩', label: '適性化難度', sub: '依程度調整提示' }
+                    ],
+                    quote: '「AI 最強大的地方，是成為每個人專屬的思考陪練員。」',
+                    num: 6
+                }
+            },
+            {
+                left: {
+                    header: '第四章・遊戲化學習',
+                    icon: '🎮',
+                    title: '讓學習進入「心流」狀態',
+                    body: '心理學家米哈里提出「心流 (Flow)」理論：當挑戰難度與個人能力達到平衡，人會全神貫注並感到無比樂趣。\n遊戲化正是運用目標、回饋與成就感來維持這股動機。',
+                    cards: [
+                        { icon: '🏆', label: '徽章肯定', sub: '多元化成就回饋' },
+                        { icon: '🧱', label: '鷹架關卡', sub: '難度循序漸進' }
+                    ],
+                    num: 7
+                },
+                right: {
+                    header: 'Chapter 4・Gamification',
+                    icon: '🚀',
+                    title: '從外在獎勵到內在動機',
+                    body: '好的教育遊戲不靠無止盡的積分轟炸，而是讓學生在解謎、合作與試錯的過程中，真正愛上探索問題本身。',
+                    cards: [],
+                    quote: '「當錯誤變成重新嘗試的樂趣，學習就不再令人畏懼。」',
+                    num: 8
+                }
+            },
+            {
+                left: {
+                    header: '第五章・未來學習藍圖',
+                    icon: '🌌',
+                    title: 'AI 與 XR 共創的教室',
+                    body: '未來的數位教科書將不再是靜態檔案：\n• 智慧書僮隨時陪你討論問題。\n• 掃描插圖即可在書桌浮現 3D 全息模型。\n• 系統自動推薦最適合你的延伸閱讀。',
+                    cards: [
+                        { icon: '🌐', label: '元宇宙教室', sub: '跨國即時共學' },
+                        { icon: '🧬', label: '多感官教材', sub: '結合嗅覺與觸覺' }
+                    ],
+                    num: 9
+                },
+                right: {
+                    header: 'Chapter 5・Keep Exploring',
+                    icon: '🎉',
+                    title: '謝謝您的閱讀與探索',
+                    body: '希望這本 3D 展廳裡的互動小書，帶給您對教育科技系更豐富的想像。\n合上書本後，別忘了繼續尋找展廳裡的隱藏驚喜：',
+                    cards: [
+                        { icon: '🔑', label: '金色鑰匙', sub: '左側書架旁角落' },
+                        { icon: '🟣', label: '隱藏密室', sub: '右前方獨立空間' }
+                    ],
+                    quote: '— 教育科技系 3D 線上展覽團隊敬上',
+                    num: 10
+                }
+            }
+        ];
+        let currentBookSpread = 0;
+
+        /* =========================================================
+           2. 全域變數與 Three.js 初始化
+           ========================================================= */
+        let scene, camera, renderer, raycaster, mouse;
+        let interactiveObjects = [];
+        let exhibitMeshes = [];
+        let guideRobots = [];
+        let droneGroup, droneSpinTimer = 0;
+        let rocketGroup, airshipGroup;
+        let gateGroup, dustParticles;
+        let secretRoomGroup, secretDoorGroup, secretKeyGroup, secretCoreGroup, secretCapsuleGroup, secretQuantumGroup;
+        let handGiftGroup;
+        let feedbackBoardGroup;
+        let floatingNotes = [];
+        let selectedNoteColor = { bg: '#fef08a', tx: '#0f172a' };
+
+        let isStarted = false;
+        let isUnlocked = false;
+        let hasSecretKey = false;
+        let isSecretDoorOpen = false;
+        let activeGuideId = null;
+
+        let keys = {};
+        let yaw = 0, pitch = 0;
+        let isDragging = false, hasMoved = false;
+        let previousMousePosition = { x: 0, y: 0 };
+
+        let currentQuizIdx = 0, quizScore = 0, quizLocked = false;
+        let giftCount = 0;
+        let usedSurpriseIndices = [];
+        let surpriseTimer = 0;
+        let surpriseActive = false;
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x334155); // 藍灰質感背景
+            scene.fog = new THREE.Fog(0x334155, 18, 48);
+
+            camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 1.65, 9.2);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            setupLights();
+            buildExhibitionHall();
+            buildShowcaseBooths();
+            buildExhibits();
+            buildGuideRobots();
+            buildQuizArcade();
+            buildDecorations();
+            buildFlyingVehicles();
+            buildSecretRoom();
+            buildHandGift();
+            buildKnowledgeDust();
+            setupEventListeners();
+        }
+
+        function setupLights() {
+            const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.9);
+            hemi.position.set(0, 15, 0);
+            scene.add(hemi);
+
+            const dir = new THREE.DirectionalLight(0xf8fafc, 0.85);
+            dir.position.set(8, 14, 10);
+            dir.castShadow = true;
+            scene.add(dir);
+
+            const p1 = new THREE.PointLight(0x38bdf8, 0.7, 16);
+            p1.position.set(-10, 4.5, -2.5);
+            scene.add(p1);
+
+            const p2 = new THREE.PointLight(0x34d399, 0.7, 16);
+            p2.position.set(0, 4.5, -10);
+            scene.add(p2);
+
+            const p3 = new THREE.PointLight(0xfb923c, 0.7, 16);
+            p3.position.set(10, 4.5, -2.5);
+            scene.add(p3);
+        }
+
+        /* 工具：建立 3D 懸浮文字貼圖 */
+        function createLabelTexture(text, bgHex = '#0f172a', textHex = '#f8fafc') {
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 96;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = bgHex;
+            ctx.beginPath();
+            ctx.roundRect(8, 8, 496, 80, 22);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            ctx.fillStyle = textHex;
+            ctx.font = 'bold 34px "Inter", "Microsoft JhengHei", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 48);
+            return new THREE.CanvasTexture(c);
+        }
+
+        /* =========================================================
+           3. 藍灰色調展廳主體與入場閘門
+           ========================================================= */
+        function buildExhibitionHall() {
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(34, 34),
+                new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75, metalness: 0.1 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // 中央深藍灰地毯
+            const rug = new THREE.Mesh(
+                new THREE.BoxGeometry(10, 0.04, 10),
+                new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 })
+            );
+            rug.position.set(0, 0.02, -2.5);
+            scene.add(rug);
+
+            // 天花板 (深岩灰)
+            const ceil = new THREE.Mesh(
+                new THREE.PlaneGeometry(34, 34),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+            );
+            ceil.rotation.x = Math.PI / 2;
+            ceil.position.y = 9.2;
+            scene.add(ceil);
+
+            // 四面牆壁 (質感藍灰)
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+            const walls = [
+                { p: [0, 4.6, -15.5], s: [34, 9.2, 0.5] },
+                { p: [0, 4.6, 13.5], s: [34, 9.2, 0.5] },
+                { p: [-14.5, 4.6, -1], s: [0.5, 9.2, 30] },
+                { p: [14.5, 4.6, -1], s: [0.5, 9.2, 30] }
+            ];
+            walls.forEach(w => {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(...w.s), wallMat);
+                m.position.set(...w.p);
+                scene.add(m);
+            });
+
+            // 入口處藍色雷射光幕閘門 (未通關前擋住去路)
+            gateGroup = new THREE.Group();
+            const laserMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+            const gateMesh = new THREE.Mesh(new THREE.PlaneGeometry(26, 4.2), laserMat);
+            gateMesh.position.set(0, 2.1, 2.4);
+            gateGroup.add(gateMesh);
+
+            for (let y = 0.6; y <= 3.6; y += 0.75) {
+                const bar = new THREE.Mesh(
+                    new THREE.BoxGeometry(26, 0.05, 0.06),
+                    new THREE.MeshBasicMaterial({ color: 0x7dd3fc })
+                );
+                bar.position.set(0, y, 2.4);
+                gateGroup.add(bar);
+            }
+            scene.add(gateGroup);
+        }
+
+        /* =========================================================
+           4. 三大主題專屬 3D 展示櫃
+           ========================================================= */
+        function buildShowcaseBooths() {
+            const booths = [
+                { x: -11.5, z: -2.5, rotY: Math.PI / 2, w: 9.2, color: 0x38bdf8, bg: '#0284c7', title: 'VR / AR 沉浸式學習展區' },
+                { x: 0, z: -11.5, rotY: 0, w: 9.6, color: 0x10b981, bg: '#059669', title: 'AI 人工智慧與適性化教學' },
+                { x: 11.5, z: -2.5, rotY: -Math.PI / 2, w: 9.2, color: 0xf97316, bg: '#ea580c', title: '遊戲化學習與互動設計' }
+            ];
+
+            booths.forEach(b => {
+                const g = new THREE.Group();
+                const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.25 });
+                const glowMat = new THREE.MeshBasicMaterial({ color: b.color });
+
+                // 背板
+                const back = new THREE.Mesh(new THREE.BoxGeometry(b.w, 4.4, 0.25), frameMat);
+                back.position.set(0, 2.2, -1.35);
+                g.add(back);
+
+                // 頂棚
+                const roof = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.4, 0.3, 2.8), frameMat);
+                roof.position.set(0, 4.4, 0);
+                g.add(roof);
+
+                // 頂棚發光燈條
+                const strip = new THREE.Mesh(new THREE.BoxGeometry(b.w, 0.08, 0.1), glowMat);
+                strip.position.set(0, 4.24, 1.38);
+                g.add(strip);
+
+                // 左右支柱
+                const pL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.4, 0.28), frameMat);
+                pL.position.set(-b.w / 2, 2.2, 1.25);
+                const pR = pL.clone();
+                pR.position.x = b.w / 2;
+                g.add(pL, pR);
+
+                // 主題專屬地墊
+                const matPad = new THREE.Mesh(
+                    new THREE.BoxGeometry(b.w + 0.2, 0.05, 3.0),
+                    new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.8, transparent: true, opacity: 0.35 })
+                );
+                matPad.position.set(0, 0.025, 0.15);
+                g.add(matPad);
+
+                // 第一眼就能看到的頂部大招牌
+                const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture(b.title, b.bg), transparent: true }));
+                sign.scale.set(5.4, 0.95, 1);
+                sign.position.set(0, 5.15, 0.8);
+                g.add(sign);
+
+                g.position.set(b.x, 0, b.z);
+                g.rotation.y = b.rotY;
+                scene.add(g);
+            });
+        }
+
+        /* =========================================================
+           5. 9 件互動展品與懸浮名稱牌
+           ========================================================= */
+        function buildExhibits() {
+            EXHIBITS.forEach(ex => {
+                const group = new THREE.Group();
+                group.position.set(...ex.pos);
+
+                // 展台底座
+                const ped = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.62, 0.72, 1.05, 24),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.2 })
+                );
+                ped.position.y = 0.525;
+                group.add(ped);
+
+                // 發光裝飾環
+                const ring = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.66, 0.035, 10, 28),
+                    new THREE.MeshBasicMaterial({ color: ex.color })
+                );
+                ring.rotation.x = Math.PI / 2;
+                ring.position.y = 1.06;
+                group.add(ring);
+
+                // 展品 3D 模型（升級為更清楚、鮮豔、具代表性的多組件造型）
+                const mat = new THREE.MeshStandardMaterial({ color: ex.color, roughness: 0.2, metalness: 0.35, emissive: ex.color, emissiveIntensity: 0.18 });
+                let model;
+                if (ex.id === 'vr_headset') {
+                    model = new THREE.Group();
+                    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.38, 0.44), new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2, metalness: 0.4 }));
+                    const lensL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.06, 20), new THREE.MeshBasicMaterial({ color: 0x7dd3fc }));
+                    lensL.rotation.x = Math.PI / 2;
+                    lensL.position.set(-0.18, 0, 0.22);
+                    const lensR = lensL.clone();
+                    lensR.position.x = 0.18;
+                    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.045, 10, 24, Math.PI), new THREE.MeshStandardMaterial({ color: 0xe0f2fe }));
+                    strap.rotation.x = Math.PI / 2;
+                    strap.position.z = -0.18;
+                    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.02, 8, 24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                    ring.rotation.x = Math.PI / 2;
+                    model.add(visor, lensL, lensR, strap, ring);
+                } else if (ex.id === 'ar_sandbox') {
+                    model = new THREE.Group();
+                    const box = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.18, 0.86), new THREE.MeshStandardMaterial({ color: 0x0369a1 }));
+                    const water = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.76), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                    water.position.y = 0.09;
+                    const m1 = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.36, 6), new THREE.MeshStandardMaterial({ color: 0x22c55e }));
+                    m1.position.set(-0.15, 0.28, -0.1);
+                    const m2 = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.28, 6), new THREE.MeshStandardMaterial({ color: 0xfacc15 }));
+                    m2.position.set(0.2, 0.24, 0.15);
+                    const holo = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.025, 10, 28), new THREE.MeshBasicMaterial({ color: 0x7dd3fc }));
+                    holo.rotation.x = Math.PI / 2;
+                    holo.position.y = 0.45;
+                    model.add(box, water, m1, m2, holo);
+                } else if (ex.id === 'vr_controller') {
+                    model = new THREE.Group();
+                    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.56, 16), new THREE.MeshStandardMaterial({ color: 0xe0f2fe }));
+                    handle.rotation.z = -0.35;
+                    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 12, 24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                    ring.position.set(0.12, 0.26, 0);
+                    const trigger = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 12), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+                    trigger.position.set(0.08, 0.04, 0.1);
+                    model.add(handle, ring, trigger);
+                } else if (ex.id === 'ai_core') {
+                    model = new THREE.Group();
+                    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.6 }));
+                    const orbit1 = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.025, 10, 28), new THREE.MeshBasicMaterial({ color: 0xa7f3d0 }));
+                    orbit1.rotation.x = Math.PI / 3;
+                    const orbit2 = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.025, 10, 28), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                    orbit2.rotation.y = Math.PI / 3;
+                    const node = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 12), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+                    node.position.set(0.42, 0.2, 0);
+                    model.add(core, orbit1, orbit2, node);
+                } else if (ex.id === 'ai_tutor') {
+                    model = new THREE.Group();
+                    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.56, 0.14), new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.3 }));
+                    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.42), new THREE.MeshBasicMaterial({ color: 0xd1fae5 }));
+                    face.position.z = 0.08;
+                    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 12), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+                    eyeL.position.set(-0.14, 0.05, 0.09);
+                    const eyeR = eyeL.clone();
+                    eyeR.position.x = 0.14;
+                    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.14), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+                    stand.position.y = -0.36;
+                    model.add(screen, face, eyeL, eyeR, stand);
+                } else if (ex.id === 'ai_analytics') {
+                    model = new THREE.Group();
+                    const base = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.08, 0.4), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+                    base.position.y = -0.32;
+                    model.add(base);
+                    const barSpecs = [
+                        { h: 0.28, c: 0x38bdf8 },
+                        { h: 0.48, c: 0xfacc15 },
+                        { h: 0.72, c: 0x34d399 },
+                        { h: 0.58, c: 0xf472b6 }
+                    ];
+                    barSpecs.forEach((b, i) => {
+                        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, b.h, 0.18), new THREE.MeshStandardMaterial({ color: b.c, emissive: b.c, emissiveIntensity: 0.25 }));
+                        bar.position.set(-0.28 + i * 0.19, b.h / 2 - 0.28, 0);
+                        model.add(bar);
+                    });
+                } else if (ex.id === 'game_pad') {
+                    model = new THREE.Group();
+                    const body = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.36, 0.22), new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.25 }));
+                    const gripL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.34, 12), new THREE.MeshStandardMaterial({ color: 0xea580c }));
+                    gripL.position.set(-0.34, -0.18, 0);
+                    gripL.rotation.z = 0.25;
+                    const gripR = gripL.clone();
+                    gripR.position.x = 0.34;
+                    gripR.rotation.z = -0.25;
+                    const dpad = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.06), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+                    dpad.position.set(-0.22, 0.02, 0.12);
+                    [[0.18, 0.07, 0x34d399], [0.27, -0.02, 0xfacc15], [0.18, -0.09, 0x38bdf8], [0.09, -0.02, 0xf43f5e]].forEach(([bx, by, bc]) => {
+                        const btn = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), new THREE.MeshBasicMaterial({ color: bc }));
+                        btn.position.set(bx, by, 0.12);
+                        model.add(btn);
+                    });
+                    model.add(body, gripL, gripR, dpad);
+                } else if (ex.id === 'game_blocks') {
+                    model = new THREE.Group();
+                    const colors = [0xef4444, 0xfacc15, 0x38bdf8];
+                    colors.forEach((col, i) => {
+                        const s = 0.56 - i * 0.12;
+                        const blk = new THREE.Mesh(new THREE.BoxGeometry(s, 0.22, s), new THREE.MeshStandardMaterial({ color: col, roughness: 0.3 }));
+                        blk.position.y = -0.22 + i * 0.24;
+                        model.add(blk);
+                    });
+                    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+                    star.position.y = 0.52;
+                    model.add(star);
+                } else {
+                    model = new THREE.Group();
+                    const gold = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.75, roughness: 0.2, emissive: 0xd97706, emissiveIntensity: 0.25 });
+                    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.14, 0.46, 20), gold);
+                    cup.position.y = 0.12;
+                    const earL = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 10, 18), gold);
+                    earL.position.set(-0.28, 0.14, 0);
+                    const earR = earL.clone();
+                    earR.position.x = 0.28;
+                    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.22, 14), gold);
+                    stem.position.y = -0.18;
+                    const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.46), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+                    base.position.y = -0.36;
+                    model.add(cup, earL, earR, stem, base);
+                }
+
+                model.position.y = 1.72;
+                model.userData = { action: 'exhibit', data: ex };
+                group.add(model);
+                exhibitMeshes.push(model);
+
+                // 展品上方名稱牌
+                const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture(ex.title, ex.hex), transparent: true }));
+                label.scale.set(2.1, 0.42, 1);
+                label.position.set(0, 2.55, 0);
+                group.add(label);
+
+                interactiveObjects.push(group);
+                scene.add(group);
+            });
+        }
+
+        /* =========================================================
+           6. 藍色科技機器人 (迎賓、三大展區導覽、無人機)
+           ========================================================= */
+        function createRobotMesh(accentColor = 0x0ea5e9) {
+            const g = new THREE.Group();
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.4, roughness: 0.35 });
+            const headMat = new THREE.MeshStandardMaterial({ color: accentColor, metalness: 0.3, roughness: 0.3 });
+
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.85, 20), bodyMat);
+            body.position.y = 0.72;
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.44), headMat);
+            head.position.y = 1.42;
+            const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 12), new THREE.MeshBasicMaterial({ color: 0xe0f2fe }));
+            eyeL.position.set(-0.13, 1.45, 0.23);
+            const eyeR = eyeL.clone();
+            eyeR.position.x = 0.13;
+            const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.22), bodyMat);
+            ant.position.y = 1.74;
+            const antBall = new THREE.Mesh(new THREE.SphereGeometry(0.06), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+            antBall.position.y = 1.88;
+            g.add(body, head, eyeL, eyeR, ant, antBall);
+            return g;
+        }
+
+        function buildGuideRobots() {
+            Object.entries(THEME_GUIDES).forEach(([key, cfg]) => {
+                const r = createRobotMesh(cfg.color);
+                r.position.set(...cfg.startPos);
+                r.rotation.y = cfg.rotY;
+                r.userData = { action: 'guide', guideKey: key };
+
+                const lbl = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('👋 點擊聽導覽', '#0f172a'), transparent: true }));
+                lbl.scale.set(1.7, 0.34, 1);
+                lbl.position.set(0, 2.35, 0);
+                r.add(lbl);
+
+                interactiveObjects.push(r);
+                scene.add(r);
+                guideRobots.push({ key, mesh: r, targetPos: new THREE.Vector3(...cfg.startPos), sidePos: new THREE.Vector3(...cfg.sidePos) });
+            });
+        }
+
+        /* =========================================================
+           7. 入口右側「藍色快問快答遊戲機台」
+           ========================================================= */
+        function buildQuizArcade() {
+            const g = new THREE.Group();
+            const cab = new THREE.Mesh(
+                new THREE.BoxGeometry(1.4, 2.4, 0.9),
+                new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.35, metalness: 0.4 })
+            );
+            cab.position.y = 1.2;
+            const screen = new THREE.Mesh(
+                new THREE.BoxGeometry(1.05, 0.78, 0.08),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            screen.position.set(0, 1.62, 0.46);
+            const panel = new THREE.Mesh(
+                new THREE.BoxGeometry(1.25, 0.16, 0.45),
+                new THREE.MeshStandardMaterial({ color: 0x0f172a })
+            );
+            panel.position.set(0, 1.05, 0.58);
+            const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('🎮 點擊開始快問快答', '#0284c7'), transparent: true }));
+            sign.scale.set(2.4, 0.46, 1);
+            sign.position.set(0, 2.85, 0);
+
+            g.add(cab, screen, panel, sign);
+            g.position.set(3.2, 0, 5.2);
+            g.rotation.y = -0.35;
+            g.userData = { action: 'quiz_arcade' };
+
+            interactiveObjects.push(g);
+            scene.add(g);
+        }
+
+        /* =========================================================
+           8. 豐富裝飾物（迎賓機器人、無人機、書架、植栽、吊燈）
+           ========================================================= */
+        function buildDecorations() {
+            // 迎賓機器人
+            const welcomeBot = createRobotMesh(0x0ea5e9);
+            welcomeBot.position.set(-3.2, 0, 5.2);
+            welcomeBot.rotation.y = 0.4;
+            scene.add(welcomeBot);
+
+            // 空中互動小知識無人機
+            droneGroup = new THREE.Group();
+            const dBody = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 20), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.6, roughness: 0.2 }));
+            const dRing = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.04, 10, 24), new THREE.MeshBasicMaterial({ color: 0xe0f2fe }));
+            dRing.rotation.x = Math.PI / 2;
+            const dLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('💡 點我看小知識', '#0284c7'), transparent: true }));
+            dLabel.scale.set(1.6, 0.32, 1);
+            dLabel.position.y = 0.72;
+            droneGroup.add(dBody, dRing, dLabel);
+            droneGroup.position.set(0, 3.2, -1.5);
+            droneGroup.userData = { action: 'drone' };
+            interactiveObjects.push(droneGroup);
+            scene.add(droneGroup);
+
+            // 教材書架（維持原本後方牆邊左右兩側位置）
+            const createBookshelf = (x, z) => {
+                const shelf = new THREE.Group();
+                const frameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6 });
+                const back = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.8, 0.14), frameMat);
+                back.position.y = 1.4;
+                shelf.add(back);
+                const bookColors = [0x38bdf8, 0x34d399, 0xfb923c, 0xfbbf24];
+                for (let i = 0; i < 4; i++) {
+                    const plank = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 0.5), frameMat);
+                    plank.position.set(0, 0.4 + i * 0.75, 0.22);
+                    shelf.add(plank);
+                    for (let b = 0; b < 4; b++) {
+                        const book = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.34), new THREE.MeshStandardMaterial({ color: bookColors[(i + b) % 4] }));
+                        book.position.set(-0.85 + b * 0.52, 0.65 + i * 0.75, 0.22);
+                        shelf.add(book);
+                    }
+                }
+                shelf.position.set(x, 0, z);
+                scene.add(shelf);
+            };
+            createBookshelf(-9.5, -14.5);
+            createBookshelf(9.5, -14.5);
+
+            // --- 左側書櫃旁新增：閱讀休憩角 & 互動留言板 ---
+            const readingCornerL = new THREE.Group();
+            const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 20), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4 }));
+            tableTop.position.set(0, 0.52, 0);
+            const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.5, 14), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            tableLeg.position.set(0, 0.25, 0);
+            readingCornerL.add(tableTop, tableLeg);
+
+            // 兩張圓形坐墊
+            [[-0.75, 0.25, 0x38bdf8], [0.75, 0.25, 0xfb923c]].forEach(([ox, oz, col]) => {
+                const pouf = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.28, 18), new THREE.MeshStandardMaterial({ color: col, roughness: 0.8 }));
+                pouf.position.set(ox, 0.14, oz);
+                readingCornerL.add(pouf);
+            });
+
+            // 互動留言板立牌
+            const boardStand = new THREE.Group();
+            const bPost = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 0.1), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            bPost.position.y = 0.75;
+            const bFrame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.25, 0.08), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+            bFrame.position.set(0, 1.55, 0.04);
+            const bFace = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 1.1), new THREE.MeshBasicMaterial({ color: 0x334155 }));
+            bFace.position.set(0, 1.55, 0.09);
+            const bLbl = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('💬 點擊貼上你的 3D 留言', '#0284c7'), transparent: true }));
+            bLbl.scale.set(2.2, 0.38, 1);
+            bLbl.position.set(0, 2.48, 0.08);
+            boardStand.add(bPost, bFrame, bFace, bLbl);
+            boardStand.position.set(0, 0, -0.85);
+            boardStand.userData = { action: 'feedback_board' };
+            feedbackBoardGroup = boardStand;
+            interactiveObjects.push(boardStand);
+            readingCornerL.add(boardStand);
+            readingCornerL.position.set(-6.6, 0, -13.6);
+            scene.add(readingCornerL);
+
+            // 預先貼上 3 張預設的 3D 漂浮留言便利貼
+            addFloatingNote('藍色機器人退讓超貼心！', '#bae6fd', '#0f172a');
+            addFloatingNote('找到書架旁的鑰匙好驚喜', '#fef08a', '#0f172a');
+            addFloatingNote('AR 沙盤介紹很清楚～', '#bbf7d0', '#0f172a');
+
+            // --- 右側書櫃旁新增：暖光落地燈 & 電子書閱讀平板架 ---
+            const readingCornerR = new THREE.Group();
+            const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.4, 12), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            lampPole.position.set(0.75, 1.2, -0.2);
+            const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.42, 16, 1, true), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.4, side: THREE.DoubleSide }));
+            lampShade.position.set(0.75, 2.35, -0.2);
+            readingCornerR.add(lampPole, lampShade);
+
+            // 電子書閱讀平板架
+            const tabletKiosk = new THREE.Group();
+            const tStand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.25, 16), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+            tStand.position.y = 0.625;
+            const tScreen = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.62, 0.06), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+            tScreen.position.set(0, 1.32, 0.12);
+            tScreen.rotation.x = -0.35;
+            const tGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.5), new THREE.MeshBasicMaterial({ color: 0x6ee7b7 }));
+            tGlow.position.set(0, 1.335, 0.155);
+            tGlow.rotation.x = -0.35;
+            const tLbl = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('📱 數位閱讀體驗站', '#059669'), transparent: true }));
+            tLbl.scale.set(1.8, 0.36, 1);
+            tLbl.position.set(0, 2.02, 0.1);
+            tabletKiosk.add(tStand, tScreen, tGlow, tLbl);
+            tabletKiosk.position.set(-0.3, 0, -0.1);
+            tabletKiosk.userData = { action: 'ebook_kiosk' };
+            interactiveObjects.push(tabletKiosk);
+            readingCornerR.add(tabletKiosk);
+            readingCornerR.position.set(6.6, 0, -13.6);
+            scene.add(readingCornerR);
+
+            // 室內植栽
+            const plantPos = [[-6.5, 5.2], [6.5, 5.2], [-12.8, 3.8], [12.5, -11.5], [-5.5, -7.2], [5.5, -7.2]];
+            plantPos.forEach(([x, z]) => {
+                const p = new THREE.Group();
+                const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.55, 16), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+                pot.position.y = 0.28;
+                const leaves = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.7 }));
+                leaves.position.y = 0.92;
+                p.add(pot, leaves);
+                p.position.set(x, 0, z);
+                scene.add(p);
+            });
+
+            // 中央休憩長椅
+            const bench = new THREE.Group();
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.14, 0.85), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 }));
+            seat.position.y = 0.48;
+            const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.48, 0.75), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            legL.position.set(-1.1, 0.24, 0);
+            const legR = legL.clone();
+            legR.position.x = 1.1;
+            bench.add(seat, legL, legR);
+            bench.position.set(0, 0, -2.5);
+            scene.add(bench);
+
+            // 雙螢幕電腦工作站
+            const createWorkstation = (x, z, rotY) => {
+                const ws = new THREE.Group();
+                const desk = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.8), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+                desk.position.y = 0.75;
+                const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.75, 0.65), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+                leg1.position.set(-0.78, 0.375, 0);
+                const leg2 = leg1.clone();
+                leg2.position.x = 0.78;
+                const monMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
+                const scrMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+                [-0.42, 0.42].forEach(ox => {
+                    const mon = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.44, 0.05), monMat);
+                    mon.position.set(ox, 1.12, -0.15);
+                    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.36), scrMat);
+                    scr.position.set(ox, 1.12, -0.12);
+                    ws.add(mon, scr);
+                });
+                ws.add(desk, leg1, leg2);
+                ws.position.set(x, 0, z);
+                ws.rotation.y = rotY;
+                scene.add(ws);
+            };
+            createWorkstation(-6.2, -2.5, Math.PI / 2);
+            createWorkstation(6.2, -2.5, -Math.PI / 2);
+
+            // 新增互動區：中央偏左「🧩 教育科技配對遊戲台」
+            const matchKiosk = new THREE.Group();
+            const mBase = new THREE.Mesh(
+                new THREE.BoxGeometry(1.6, 0.95, 1.0),
+                new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.4, metalness: 0.3 })
+            );
+            mBase.position.y = 0.475;
+            const mTop = new THREE.Mesh(
+                new THREE.BoxGeometry(1.7, 0.1, 1.1),
+                new THREE.MeshStandardMaterial({ color: 0x4f46e5, roughness: 0.3 })
+            );
+            mTop.position.y = 0.98;
+            const mScreen = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.36, 0.78),
+                new THREE.MeshBasicMaterial({ color: 0xa5b4fc })
+            );
+            mScreen.rotation.x = -Math.PI / 2;
+            mScreen.position.y = 1.035;
+            const mCard1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+            mCard1.position.set(-0.32, 1.06, -0.14);
+            const mCard2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.24), new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+            mCard2.position.set(0.32, 1.06, 0.14);
+            const mCard3 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 0.24), new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+            mCard3.position.set(-0.32, 1.06, 0.16);
+            const mLbl = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('🧩 知識配對遊戲區', '#4f46e5'), transparent: true }));
+            mLbl.scale.set(2.1, 0.4, 1);
+            mLbl.position.set(0, 1.85, 0);
+            matchKiosk.add(mBase, mTop, mScreen, mCard1, mCard2, mCard3, mLbl);
+            // 移至後方左側書櫃與留言板旁邊的獨立空地，不與其他物件重疊
+            matchKiosk.position.set(-11.6, 0, -10.8);
+            matchKiosk.rotation.y = 0.55;
+            matchKiosk.userData = { action: 'match_game' };
+            interactiveObjects.push(matchKiosk);
+            scene.add(matchKiosk);
+
+            // 藍色發光科技立柱
+            [[-4.2, -7.8], [4.2, -7.8]].forEach(([x, z]) => {
+                const pillar = new THREE.Group();
+                const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 2.8, 16), new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.4 }));
+                base.position.y = 1.4;
+                const glow = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.04, 10, 20), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                glow.rotation.x = Math.PI / 2;
+                glow.position.y = 2.6;
+                pillar.add(base, glow);
+                pillar.position.set(x, 0, z);
+                scene.add(pillar);
+            });
+
+            // 懸浮發光吊燈環
+            [[0, 6.2, -2.5, 0x38bdf8], [-8, 5.8, -2.5, 0x7dd3fc], [8, 5.8, -2.5, 0xfb923c]].forEach(([x, y, z, col]) => {
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.06, 12, 36), new THREE.MeshBasicMaterial({ color: col }));
+                ring.rotation.x = Math.PI / 2;
+                ring.position.set(x, y, z);
+                scene.add(ring);
+            });
+        }
+
+        /* =========================================================
+           9. 空中飛行的「探索號小火箭」與「靈感小飛船」
+           ========================================================= */
+        function buildFlyingVehicles() {
+            // 小火箭
+            rocketGroup = new THREE.Group();
+            const rBody = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.9, 14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5 }));
+            rBody.rotation.z = Math.PI / 2;
+            const rNose = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.4, 14), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
+            rNose.rotation.z = -Math.PI / 2;
+            rNose.position.x = 0.65;
+            const rFlame = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 10), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+            rFlame.rotation.z = Math.PI / 2;
+            rFlame.position.x = -0.65;
+            const rLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('🚀 未來職涯小火箭', '#dc2626'), transparent: true }));
+            rLabel.scale.set(2.0, 0.38, 1);
+            rLabel.position.y = 0.62;
+            rocketGroup.add(rBody, rNose, rFlame, rLabel);
+            rocketGroup.userData = { action: 'rocket' };
+            interactiveObjects.push(rocketGroup);
+            scene.add(rocketGroup);
+
+            // 小飛船
+            airshipGroup = new THREE.Group();
+            const aHull = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 16), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.4 }));
+            aHull.scale.set(1.8, 0.75, 0.75);
+            const aPod = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.24, 0.28), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+            aPod.position.y = -0.45;
+            const aLabel = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('🛸 靈感趨勢飛船', '#0284c7'), transparent: true }));
+            aLabel.scale.set(2.0, 0.38, 1);
+            aLabel.position.y = 0.75;
+            airshipGroup.add(aHull, aPod, aLabel);
+            airshipGroup.userData = { action: 'airship' };
+            interactiveObjects.push(airshipGroup);
+            scene.add(airshipGroup);
+        }
+
+        /* =========================================================
+           10. 隱藏鑰匙與獨立迷你密室（通關後才現身，不與展區/書架重疊）
+           ========================================================= */
+        function buildSecretRoom() {
+            // 1. 後方左側書架旁的金色神秘鑰匙（藏得比較低調，不加明顯大標籤）
+            secretKeyGroup = new THREE.Group();
+            const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xd97706, emissiveIntensity: 0.45, metalness: 0.85, roughness: 0.2 });
+            const kRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.04, 12, 24), goldMat);
+            kRing.position.x = -0.22;
+            const kShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.48, 12), goldMat);
+            kShaft.rotation.z = Math.PI / 2;
+            const kTooth1 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 0.04), goldMat);
+            kTooth1.position.set(0.12, -0.07, 0);
+            const kTooth2 = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.10, 0.04), goldMat);
+            kTooth2.position.set(0.20, -0.05, 0);
+            secretKeyGroup.add(kRing, kShaft, kTooth1, kTooth2);
+            // 藏在後方左側書架 (-9.5, -14.5) 旁靠近角落的低處
+            secretKeyGroup.position.set(-10.85, 0.85, -13.9);
+            secretKeyGroup.visible = false; // 未闖關解鎖前隱藏
+            secretKeyGroup.userData = { action: 'secret_key' };
+            interactiveObjects.push(secretKeyGroup);
+            scene.add(secretKeyGroup);
+
+            // 2. 右前方入口獨立角落的迷你隱藏密室（縮小尺寸、獨立角落，完全不與遊戲化展區或書架重疊）
+            secretRoomGroup = new THREE.Group();
+            secretRoomGroup.visible = false; // 未闖關前隱藏
+            const rx = 11.8, rz = 10.2, rw = 3.2, rd = 2.8, rh = 3.1;
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.65 });
+
+            const sFloor = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.08, rd), new THREE.MeshStandardMaterial({ color: 0x5b21b6 }));
+            sFloor.position.set(rx, 0.04, rz);
+            const sBack = new THREE.Mesh(new THREE.BoxGeometry(rw, rh, 0.2), wallMat);
+            sBack.position.set(rx, rh / 2, rz + rd / 2);
+            const sRight = new THREE.Mesh(new THREE.BoxGeometry(0.2, rh, rd), wallMat);
+            sRight.position.set(rx + rw / 2, rh / 2, rz);
+            const sLeft = new THREE.Mesh(new THREE.BoxGeometry(0.2, rh, rd), wallMat);
+            sLeft.position.set(rx - rw / 2, rh / 2, rz);
+            const sTop = new THREE.Mesh(new THREE.BoxGeometry(rw + 0.3, 0.22, rd + 0.3), wallMat);
+            sTop.position.set(rx, rh, rz);
+            secretRoomGroup.add(sFloor, sBack, sRight, sLeft, sTop);
+
+            // 密室紫色光幕門
+            secretDoorGroup = new THREE.Group();
+            secretDoorGroup.position.set(rx, 0, rz - rd / 2);
+            const door = new THREE.Mesh(
+                new THREE.PlaneGeometry(rw - 0.2, rh - 0.15),
+                new THREE.MeshBasicMaterial({ color: 0x9333ea, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+            );
+            door.position.y = (rh - 0.15) / 2;
+            const dLbl = new THREE.Sprite(new THREE.SpriteMaterial({ map: createLabelTexture('🔒 隱藏密室（需鑰匙）', '#7e22ce'), transparent: true }));
+            dLbl.scale.set(2.4, 0.44, 1);
+            dLbl.position.set(0, 2.0, -0.15);
+            secretDoorGroup.add(door, dLbl);
+            secretDoorGroup.userData = { action: 'secret_door' };
+            interactiveObjects.push(secretDoorGroup);
+            secretRoomGroup.add(secretDoorGroup);
+
+            // 密室內 3 件新奇展品
+            // 1. 全息嗅覺與味覺模擬器
+            secretCoreGroup = new THREE.Group();
+            const coreMesh = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.32, 0),
+                new THREE.MeshStandardMaterial({ color: 0xf472b6, emissive: 0xdb2777, emissiveIntensity: 0.45, metalness: 0.6, roughness: 0.2 })
+            );
+            const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.03, 10, 24), new THREE.MeshBasicMaterial({ color: 0xfbcfe8 }));
+            secretCoreGroup.add(coreMesh, coreRing);
+            secretCoreGroup.position.set(rx - 0.85, 1.35, rz + 0.55);
+            secretCoreGroup.userData = { action: 'secret_exhibit' };
+            interactiveObjects.push(secretCoreGroup);
+            secretRoomGroup.add(secretCoreGroup);
+
+            // 2. 生物發光神經樹
+            secretCapsuleGroup = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.65, 10), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+            const crown = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(0.32, 0),
+                new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x059669, emissiveIntensity: 0.55 })
+            );
+            crown.position.y = 0.45;
+            secretCapsuleGroup.add(trunk, crown);
+            secretCapsuleGroup.position.set(rx, 1.1, rz + 0.85);
+            secretCapsuleGroup.userData = { action: 'secret_capsule' };
+            interactiveObjects.push(secretCapsuleGroup);
+            secretRoomGroup.add(secretCapsuleGroup);
+
+            // 3. 情感共鳴光球
+            secretQuantumGroup = new THREE.Group();
+            const qSphere = new THREE.Mesh(
+                new THREE.SphereGeometry(0.28, 20, 20),
+                new THREE.MeshStandardMaterial({ color: 0x60a5fa, emissive: 0x3b82f6, emissiveIntensity: 0.5, roughness: 0.15 })
+            );
+            secretQuantumGroup.add(qSphere);
+            secretQuantumGroup.position.set(rx + 0.85, 1.35, rz + 0.55);
+            secretQuantumGroup.userData = { action: 'secret_quantum' };
+            interactiveObjects.push(secretQuantumGroup);
+            secretRoomGroup.add(secretQuantumGroup);
+
+            scene.add(secretRoomGroup);
+        }
+
+        /* 建立低頭可見的手上 3D 小禮物 */
+        function buildHandGift() {
+            handGiftGroup = new THREE.Group();
+            const box = new THREE.Mesh(
+                new THREE.BoxGeometry(0.36, 0.28, 0.36),
+                new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.3 })
+            );
+            const ribbon1 = new THREE.Mesh(
+                new THREE.BoxGeometry(0.38, 0.3, 0.08),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            const ribbon2 = new THREE.Mesh(
+                new THREE.BoxGeometry(0.08, 0.3, 0.38),
+                new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            handGiftGroup.add(box, ribbon1, ribbon2);
+            handGiftGroup.visible = false;
+            scene.add(handGiftGroup);
+        }
+
+        /* 建立展廳空中飄浮的數位知識星塵粒子 */
+        function buildKnowledgeDust() {
+            const count = 180;
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 26;
+                positions[i * 3 + 1] = 2.0 + Math.random() * 6.5;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 26;
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({ color: 0x7dd3fc, size: 0.1, transparent: true, opacity: 0.65 });
+            dustParticles = new THREE.Points(geo, mat);
+            scene.add(dustParticles);
+        }
+
+        /* 建立可飛到 3D 留言板並漂浮的便利貼 */
+        function addFloatingNote(text, bgHex = '#fef08a', textHex = '#0f172a') {
+            if (!feedbackBoardGroup) return;
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 192;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = bgHex;
+            ctx.beginPath();
+            ctx.roundRect(10, 10, 492, 172, 22);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(15,23,42,0.28)';
+            ctx.lineWidth = 5;
+            ctx.stroke();
+
+            // 文字自動換行（每行最多 10 字，字體放大更清晰）
+            ctx.fillStyle = textHex;
+            ctx.font = 'bold 42px "Inter", "Microsoft JhengHei", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const line1 = text.slice(0, 10);
+            const line2 = text.slice(10, 20);
+            const line3 = text.slice(20, 36);
+            const lines = [line1, line2, line3].filter(Boolean);
+            const startY = lines.length === 1 ? 96 : (lines.length === 2 ? 68 : 48);
+            lines.forEach((l, i) => ctx.fillText(l, 256, startY + i * 48));
+
+            const tex = new THREE.CanvasTexture(c);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+            sprite.scale.set(0.92, 0.34, 1);
+
+            // 計算留言板上的目標漂浮位置（最多同時保留 6 張以配合放大後的尺寸）
+            const slotIdx = floatingNotes.length % 6;
+            const cols = [-0.54, 0.54];
+            const rows = [1.92, 1.54, 1.16];
+            const tx = cols[slotIdx % 2] + (Math.random() - 0.5) * 0.06;
+            const ty = rows[Math.floor(slotIdx / 2)] + (Math.random() - 0.5) * 0.04;
+            const tz = 0.24 + (slotIdx % 2) * 0.05;
+
+            // 從前方略遠處飛向留言板
+            sprite.position.set(0, 1.55, 1.35);
+            feedbackBoardGroup.add(sprite);
+            floatingNotes.push({
+                sprite,
+                target: new THREE.Vector3(tx, ty, tz),
+                phase: Math.random() * Math.PI * 2
+            });
+
+            if (floatingNotes.length > 6) {
+                const old = floatingNotes.shift();
+                feedbackBoardGroup.remove(old.sprite);
+                old.sprite.material.map.dispose();
+                old.sprite.material.dispose();
+            }
+        }
+
+        function openFeedbackModal() {
+            const m = document.getElementById('feedback-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            document.getElementById('feedback-input').focus();
+        }
+
+        function closeFeedbackModal() {
+            const m = document.getElementById('feedback-modal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        /* 數位閱讀體驗站：翻書 UI 與動畫控制 */
+        function renderBookCards(containerId, cards = []) {
+            const el = document.getElementById(containerId);
+            if (!el) return;
+            el.innerHTML = '';
+            cards.forEach(c => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center gap-2 p-2 rounded-lg bg-amber-900/10 border border-amber-800/15';
+                div.innerHTML = `<span class="text-lg shrink-0">${c.icon}</span><div class="leading-tight"><div class="text-xs font-bold text-stone-900">${c.label}</div><div class="text-[11px] text-stone-600">${c.sub}</div></div>`;
+                el.appendChild(div);
+            });
+        }
+
+        function renderBookSpread(direction = null) {
+            const sp = EBOOK_SPREADS[currentBookSpread];
+            const spreadEl = document.getElementById('book-spread');
+            if (direction) {
+                spreadEl.classList.remove('flip-anim-next', 'flip-anim-prev');
+                void spreadEl.offsetWidth; // 觸發重繪以重新播放翻頁動畫
+                spreadEl.classList.add(direction === 'next' ? 'flip-anim-next' : 'flip-anim-prev');
+            }
+            document.getElementById('book-left-header').textContent = sp.left.header;
+            document.getElementById('book-left-icon').textContent = sp.left.icon || '📘';
+            document.getElementById('book-left-title').textContent = sp.left.title;
+            document.getElementById('book-left-body').textContent = sp.left.body;
+            document.getElementById('book-left-num').textContent = sp.left.num;
+            renderBookCards('book-left-cards', sp.left.cards);
+
+            document.getElementById('book-right-header').textContent = sp.right.header;
+            document.getElementById('book-right-icon').textContent = sp.right.icon || '✨';
+            document.getElementById('book-right-title').textContent = sp.right.title;
+            document.getElementById('book-right-body').textContent = sp.right.body;
+            document.getElementById('book-right-num').textContent = sp.right.num;
+            renderBookCards('book-right-cards', sp.right.cards);
+            const qEl = document.getElementById('book-right-quote');
+            if (sp.right.quote) {
+                qEl.textContent = sp.right.quote;
+                qEl.classList.remove('hidden');
+            } else {
+                qEl.classList.add('hidden');
+            }
+
+            document.getElementById('book-page-indicator').textContent = `第 ${currentBookSpread + 1} / ${EBOOK_SPREADS.length} 跨頁`;
+            document.getElementById('btn-book-prev').disabled = currentBookSpread === 0;
+            document.getElementById('btn-book-next').disabled = currentBookSpread === EBOOK_SPREADS.length - 1;
+        }
+
+        function openEbookModal() {
+            currentBookSpread = 0;
+            renderBookSpread();
+            const m = document.getElementById('ebook-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
+
+        function closeEbookModal() {
+            const m = document.getElementById('ebook-modal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        /* 教育科技配對遊戲邏輯 */
+        function shuffleArray(arr) {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        function renderMatchGame() {
+            matchSelectedLeft = null;
+            matchMatchedIds = [];
+            document.getElementById('match-score').textContent = `已完成：0 / ${MATCH_PAIRS.length}`;
+            const fb = document.getElementById('match-feedback');
+            fb.classList.add('hidden');
+
+            const leftCol = document.getElementById('match-left-col');
+            const rightCol = document.getElementById('match-right-col');
+            leftCol.innerHTML = '';
+            rightCol.innerHTML = '';
+
+            shuffleArray(MATCH_PAIRS).forEach(item => {
+                const btn = document.createElement('button');
+                btn.dataset.id = item.id;
+                btn.className = 'match-left w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-indigo-400/40 text-xs sm:text-sm font-bold text-indigo-100 transition';
+                btn.textContent = item.term;
+                btn.onclick = () => {
+                    if (matchMatchedIds.includes(item.id)) return;
+                    matchSelectedLeft = item.id;
+                    document.querySelectorAll('.match-left').forEach(b => {
+                        if (!matchMatchedIds.includes(b.dataset.id)) {
+                            b.className = 'match-left w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-indigo-400/40 text-xs sm:text-sm font-bold text-indigo-100 transition';
+                        }
+                    });
+                    btn.className = 'match-left w-full text-left px-3.5 py-2.5 rounded-xl bg-indigo-600 border-2 border-indigo-300 text-xs sm:text-sm font-bold text-white shadow-lg transition';
+                };
+                leftCol.appendChild(btn);
+            });
+
+            shuffleArray(MATCH_PAIRS).forEach(item => {
+                const btn = document.createElement('button');
+                btn.dataset.id = item.id;
+                btn.className = 'match-right w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs sm:text-sm text-slate-200 transition';
+                btn.textContent = item.def;
+                btn.onclick = () => {
+                    if (matchMatchedIds.includes(item.id)) return;
+                    if (!matchSelectedLeft) {
+                        fb.textContent = '💡 請先點選左欄的「展品概念」喔！';
+                        fb.className = 'mt-4 text-xs font-bold text-center text-amber-300';
+                        return;
+                    }
+                    const leftBtn = document.querySelector(`.match-left[data-id="${matchSelectedLeft}"]`);
+                    if (matchSelectedLeft === item.id) {
+                        matchMatchedIds.push(item.id);
+                        matchSelectedLeft = null;
+                        leftBtn.className = 'match-left w-full text-left px-3.5 py-2.5 rounded-xl bg-emerald-600/85 border border-emerald-400 text-xs sm:text-sm font-bold text-white animate-quiz-correct';
+                        btn.className = 'match-right w-full text-left px-3.5 py-2.5 rounded-xl bg-emerald-600/85 border border-emerald-400 text-xs sm:text-sm font-bold text-white animate-quiz-correct';
+                        document.getElementById('match-score').textContent = `已完成：${matchMatchedIds.length} / ${MATCH_PAIRS.length}`;
+                        fb.textContent = '✅ 配對成功！';
+                        fb.className = 'mt-4 text-xs font-bold text-center text-emerald-300';
+                        if (matchMatchedIds.length === MATCH_PAIRS.length) {
+                            launchConfetti();
+                            fb.textContent = '🎉 恭喜全部配對完成！您對教育科技展品瞭若指掌！';
+                        }
+                    } else {
+                        btn.classList.add('animate-quiz-wrong', 'bg-rose-600/80', 'border-rose-400');
+                        fb.textContent = '❌ 這兩個不太對應喔，再試一次！';
+                        fb.className = 'mt-4 text-xs font-bold text-center text-rose-300';
+                        setTimeout(() => {
+                            if (!matchMatchedIds.includes(item.id)) {
+                                btn.className = 'match-right w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-xs sm:text-sm text-slate-200 transition';
+                            }
+                        }, 550);
+                    }
+                };
+                rightCol.appendChild(btn);
+            });
+        }
+
+        function openMatchModal() {
+            renderMatchGame();
+            const m = document.getElementById('match-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
+
+        function closeMatchModal() {
+            const m = document.getElementById('match-modal');
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+
+        /* =========================================================
+           11. 互動、UI 彈窗、撒花特效與事件監聽
+           ========================================================= */
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            document.getElementById('toast-inner').textContent = msg;
+            t.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+        }
+
+        function openInfoModal({ tag, title, desc, highlights, course, guideKey = null }) {
+            activeGuideId = guideKey;
+            document.getElementById('modal-tag').textContent = tag;
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-desc').textContent = desc;
+            const ul = document.getElementById('modal-highlights');
+            ul.innerHTML = '';
+            (highlights || []).forEach(h => {
+                const li = document.createElement('li');
+                li.textContent = h;
+                ul.appendChild(li);
+            });
+            document.getElementById('modal-course').textContent = course || '教育科技核心課程';
+            const modal = document.getElementById('info-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeInfoModal() {
+            const modal = document.getElementById('info-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            // 若剛聽完三大導覽機器人介紹，讓該機器人滑行退到外側不擋展品
+            if (activeGuideId) {
+                const g = guideRobots.find(x => x.key === activeGuideId);
+                if (g) g.targetPos.copy(g.sidePos);
+                activeGuideId = null;
+            }
+        }
+
+        /* 撒花特效 */
+        function launchConfetti() {
+            const canvas = document.getElementById('confetti-canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            const colors = ['#38bdf8', '#facc15', '#34d399', '#fb923c', '#c084fc', '#f43f5e'];
+            const pieces = Array.from({ length: 110 }, () => ({
+                x: Math.random() * canvas.width,
+                y: -20 - Math.random() * 200,
+                w: 7 + Math.random() * 6,
+                h: 10 + Math.random() * 8,
+                vy: 3 + Math.random() * 5,
+                vx: (Math.random() - 0.5) * 3,
+                color: colors[Math.floor(Math.random() * colors.length)]
+            }));
+            let frames = 0;
+            function draw() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                pieces.forEach(p => {
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(p.x, p.y, p.w, p.h);
+                });
+                frames++;
+                if (frames < 130) requestAnimationFrame(draw);
+                else ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            draw();
+        }
+
+        /* 入場快問快答 */
+        function openQuiz() {
+            currentQuizIdx = 0;
+            quizScore = 0;
+            quizLocked = false;
+            const m = document.getElementById('quiz-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+            renderQuizQuestion();
+        }
+
+        function renderQuizQuestion() {
+            const data = QUIZ_DATA[currentQuizIdx];
+            document.getElementById('quiz-progress').textContent = `第 ${currentQuizIdx + 1} / ${QUIZ_DATA.length} 題`;
+            document.getElementById('quiz-question').textContent = data.q;
+            const fb = document.getElementById('quiz-feedback');
+            fb.classList.add('hidden');
+            const box = document.getElementById('quiz-options');
+            box.innerHTML = '';
+
+            data.options.forEach((opt, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm text-white transition';
+                btn.textContent = opt;
+                btn.onclick = () => {
+                    if (quizLocked) return;
+                    quizLocked = true;
+                    const isCorrect = idx === data.ans;
+                    if (isCorrect) {
+                        quizScore++;
+                        btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-emerald-600 border border-emerald-400 text-sm text-white font-bold animate-quiz-correct';
+                        fb.textContent = '✅ 答對了！太棒了！';
+                        fb.className = 'mt-4 text-xs font-bold text-center text-emerald-300';
+                    } else {
+                        btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-rose-600 border border-rose-400 text-sm text-white font-bold animate-quiz-wrong';
+                        fb.textContent = `❌ 答錯囉，正確答案是：「${data.options[data.ans]}」`;
+                        fb.className = 'mt-4 text-xs font-bold text-center text-rose-300';
+                    }
+                    setTimeout(() => {
+                        quizLocked = false;
+                        if (currentQuizIdx < QUIZ_DATA.length - 1) {
+                            currentQuizIdx++;
+                            renderQuizQuestion();
+                        } else {
+                            document.getElementById('quiz-modal').classList.add('hidden');
+                            document.getElementById('quiz-modal').classList.remove('flex');
+                            isUnlocked = true;
+                            if (secretRoomGroup) secretRoomGroup.visible = true;
+                            if (secretKeyGroup && !hasSecretKey) secretKeyGroup.visible = true;
+                            document.getElementById('gate-banner').classList.add('hidden');
+                            document.getElementById('status-text').textContent = '展區已解鎖！自由探索中';
+                            if (quizScore === QUIZ_DATA.length) launchConfetti();
+                            showToast('🎉 閘門已開啟！隱藏密室與神秘鑰匙也已現身！');
+                        }
+                    }, 950);
+                };
+                box.appendChild(btn);
+            });
+        }
+
+        /* 隨機驚喜考題機器人 */
+        function triggerSurpriseQuestion() {
+            if (surpriseActive || giftCount >= 3) return;
+            surpriseActive = true;
+            const available = SURPRISE_QUESTIONS.map((_, i) => i).filter(i => !usedSurpriseIndices.includes(i));
+            const pickIdx = available.length ? available[Math.floor(Math.random() * available.length)] : 0;
+            usedSurpriseIndices.push(pickIdx);
+            const q = SURPRISE_QUESTIONS[pickIdx];
+
+            document.getElementById('surprise-question').textContent = q.q;
+            const fb = document.getElementById('surprise-feedback');
+            fb.classList.add('hidden');
+            const box = document.getElementById('surprise-options');
+            box.innerHTML = '';
+
+            q.options.forEach((opt, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm text-white transition';
+                btn.textContent = opt;
+                btn.onclick = () => {
+                    if (idx === q.ans) {
+                        giftCount++;
+                        document.getElementById('gift-badge').textContent = `🎁 ${giftCount}/3`;
+                        handGiftGroup.visible = true;
+                        btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-emerald-600 text-white font-bold text-sm animate-quiz-correct';
+                        fb.textContent = '🎁 答對了！獲得小禮物！往下看（低頭）就能看到喔！';
+                        fb.className = 'mt-4 text-xs font-bold text-center text-amber-300';
+                        launchConfetti();
+                    } else {
+                        btn.className = 'w-full text-left px-4 py-3 rounded-2xl bg-rose-600 text-white font-bold text-sm animate-quiz-wrong';
+                        fb.textContent = `下次加油！正解是：「${q.options[q.ans]}」`;
+                        fb.className = 'mt-4 text-xs font-bold text-center text-rose-300';
+                    }
+                    setTimeout(() => {
+                        document.getElementById('surprise-modal').classList.add('hidden');
+                        document.getElementById('surprise-modal').classList.remove('flex');
+                        surpriseActive = false;
+                        surpriseTimer = 0;
+                    }, 1100);
+                };
+                box.appendChild(btn);
+            });
+
+            const m = document.getElementById('surprise-modal');
+            m.classList.remove('hidden');
+            m.classList.add('flex');
+        }
+
+        function checkExhibitClick(clientX, clientY) {
+            if (!isStarted) return;
+            const rect = renderer.domElement.getBoundingClientRect();
+            mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+            mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            const hits = raycaster.intersectObjects(interactiveObjects, true);
+            if (!hits.length) return;
+
+            let obj = hits[0].object;
+            while (obj && (!obj.userData || !obj.userData.action)) obj = obj.parent;
+            if (!obj) return;
+
+            const action = obj.userData.action;
+            if (action === 'quiz_arcade') {
+                openQuiz();
+            } else if (action === 'exhibit') {
+                openInfoModal(obj.userData.data);
+            } else if (action === 'guide') {
+                const key = obj.userData.guideKey;
+                openInfoModal({ ...THEME_GUIDES[key], guideKey: key });
+            } else if (action === 'drone') {
+                droneSpinTimer = 1.5;
+                showToast(DRONE_TIPS[Math.floor(Math.random() * DRONE_TIPS.length)]);
+            } else if (action === 'rocket') {
+                openInfoModal({
+                    tag: '天空彩蛋｜未來職涯', title: '🚀 教育科技系的四大出路',
+                    desc: '修讀教育科技系後，畢業生具備跨領域整合能力，可在科技產業、企業培訓與教育機構大展身手！',
+                    highlights: ['教學設計師 (Instructional Designer)', 'XR / VR 互動教材開發工程師', '學習數據與 AI 教育產品經理', '企業數位學習 (e-Learning) 顧問'],
+                    course: '職涯探索與實習專題'
+                });
+            } else if (action === 'airship') {
+                openInfoModal({
+                    tag: '天空彩蛋｜核心趨勢', title: '🛸 EdTech 跨領域能力金字塔',
+                    desc: '未來的學習設計需要同時理解「人類怎麼學」以及「科技怎麼做」，成為連結教育與工程的橋樑。',
+                    highlights: ['底層：教育心理學與認知負荷理論', '中層：多媒體設計、UX 與互動腳本', '頂層：AI 素養、數據分析與 XR 應用'],
+                    course: '教育科技導論與趨勢專題'
+                });
+            } else if (action === 'secret_key') {
+                hasSecretKey = true;
+                secretKeyGroup.visible = false;
+                document.getElementById('key-badge').classList.remove('hidden');
+                launchConfetti();
+                showToast('🔑 恭喜找到神秘鑰匙！快去右前方開啟紫色隱藏密室吧！');
+            } else if (action === 'secret_door') {
+                if (!hasSecretKey) {
+                    showToast('🔒 門鎖住了！提示：去後方左側的「教材書架」附近找找金色鑰匙！');
+                } else {
+                    isSecretDoorOpen = true;
+                    showToast('✨ 隱藏密室已解鎖！歡迎走進去探索兩種未來科技！');
+                }
+            } else if (action === 'secret_exhibit') {
+                openInfoModal({
+                    tag: '隱藏密室新奇展品 1/3', title: '🌸 全息嗅覺與味覺模擬器',
+                    desc: '突破傳統視覺與聽覺的限制，透過微型氣味膠囊與電流舌尖刺激技術，讓學生在虛擬歷史市集或自然生態課中「聞到」雨林氣息與「嚐到」各國飲食文化。',
+                    highlights: ['五感全沉浸式情境記憶強化', '支援遠距化學分子氣味教學辨識', '為跨文化與歷史課程帶來前所未有的真實感'],
+                    course: '多感官互動媒體、前瞻人機介面專題'
+                });
+            } else if (action === 'secret_capsule') {
+                openInfoModal({
+                    tag: '隱藏密室新奇展品 2/3', title: '🌳 生物發光神經樹',
+                    desc: '結合合成生物學與教育數據視覺化，這棵發光樹的每片葉子代表一項知識節點；當班級整體完成特定學習任務或討論互動時，對應的樹枝就會亮起不同顏色的生物冷光。',
+                    highlights: ['以自然有機的方式呈現群體學習進度', '降低傳統排行榜帶來的焦慮與競爭壓力', '結合藝術裝置打造療癒系智慧教室'],
+                    course: '生物藝術與科技、環境互動裝置設計'
+                });
+            } else if (action === 'secret_quantum') {
+                openInfoModal({
+                    tag: '隱藏密室新奇展品 3/3', title: '💫 情感共鳴光球',
+                    desc: '內建微表情與語氣情緒辨識感測器的柔性光球，在遠距小組討論時能即時感知成員的困惑、興奮或疲憊，透過柔和色彩變化提醒大家適時給予支持與協助。',
+                    highlights: ['即時視覺化團隊情緒溫度與互動頻率', '培養學習者的同理心與社會情緒學習 (SEL)', '減少線上遠距學習的疏離感與孤獨感'],
+                    course: '社會情緒學習科技、情感運算 (Affective Computing)'
+                });
+            } else if (action === 'feedback_board') {
+                openFeedbackModal();
+            } else if (action === 'ebook_kiosk') {
+                openEbookModal();
+            } else if (action === 'match_game') {
+                openMatchModal();
+            }
+        }
+
+        function setupEventListeners() {
+            document.getElementById('btn-start').addEventListener('click', () => {
+                isStarted = true;
+                document.getElementById('start-screen').classList.add('hidden');
+                document.getElementById('hud-top').classList.remove('hidden');
+                document.getElementById('crosshair').classList.remove('hidden');
+                document.getElementById('gate-banner').classList.remove('hidden');
+                document.getElementById('mobile-controls').classList.remove('hidden');
+                // 一開始視角稍微面向右側的藍色遊戲機台
+                yaw = -0.38;
+                pitch = -0.05;
+            });
+
+            document.getElementById('btn-open-quiz').addEventListener('click', openQuiz);
+            document.getElementById('btn-close-quiz').addEventListener('click', () => {
+                document.getElementById('quiz-modal').classList.add('hidden');
+                document.getElementById('quiz-modal').classList.remove('flex');
+            });
+            document.getElementById('btn-close-modal').addEventListener('click', closeInfoModal);
+            document.getElementById('btn-modal-ok').addEventListener('click', closeInfoModal);
+
+            // 留言板彈窗與便利貼送出事件
+            document.getElementById('btn-close-feedback').addEventListener('click', closeFeedbackModal);
+            document.querySelectorAll('.fb-color').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    selectedNoteColor = { bg: btn.dataset.bg, tx: btn.dataset.tx };
+                    document.querySelectorAll('.fb-color').forEach(b => {
+                        b.classList.remove('ring-2', 'ring-white');
+                        b.classList.add('opacity-70');
+                    });
+                    btn.classList.add('ring-2', 'ring-white');
+                    btn.classList.remove('opacity-70');
+                });
+            });
+            document.getElementById('btn-submit-feedback').addEventListener('click', () => {
+                const input = document.getElementById('feedback-input');
+                const val = input.value.trim();
+                if (!val) {
+                    showToast('✏️ 請先輸入想分享的文字喔！');
+                    return;
+                }
+                addFloatingNote(val, selectedNoteColor.bg, selectedNoteColor.tx);
+                input.value = '';
+                closeFeedbackModal();
+                showToast('✨ 便利貼已飛上 3D 留言板漂浮囉！');
+            });
+
+            // 數位閱讀體驗站：翻書控制事件
+            document.getElementById('btn-close-ebook').addEventListener('click', closeEbookModal);
+            const goPrevPage = () => {
+                if (currentBookSpread > 0) {
+                    currentBookSpread--;
+                    renderBookSpread('prev');
+                }
+            };
+            const goNextPage = () => {
+                if (currentBookSpread < EBOOK_SPREADS.length - 1) {
+                    currentBookSpread++;
+                    renderBookSpread('next');
+                }
+            };
+            document.getElementById('btn-book-prev').addEventListener('click', goPrevPage);
+            document.getElementById('btn-book-next').addEventListener('click', goNextPage);
+            document.getElementById('book-left-page').addEventListener('click', goPrevPage);
+            document.getElementById('book-right-page').addEventListener('click', goNextPage);
+
+            // 配對遊戲彈窗控制事件
+            document.getElementById('btn-close-match').addEventListener('click', closeMatchModal);
+            document.getElementById('btn-reset-match').addEventListener('click', renderMatchGame);
+
+            // 主題快速傳送
+            document.querySelectorAll('.btn-teleport').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (!isUnlocked) {
+                        showToast('🔒 請先完成入口快問快答解鎖展區！');
+                        return;
+                    }
+                    const z = btn.dataset.zone;
+                    if (z === 'vr') { camera.position.set(-7.5, 1.65, -2.5); yaw = Math.PI / 2; }
+                    if (z === 'ai') { camera.position.set(0, 1.65, -6.8); yaw = 0; }
+                    if (z === 'game') { camera.position.set(7.5, 1.65, -2.5); yaw = -Math.PI / 2; }
+                    pitch = 0;
+                });
+            });
+
+            // 鍵盤移動
+            window.addEventListener('keydown', e => keys[e.code] = true);
+            window.addEventListener('keyup', e => keys[e.code] = false);
+
+            // 手機虛擬按鈕
+            document.querySelectorAll('.btn-move').forEach(btn => {
+                const k = btn.dataset.key;
+                btn.addEventListener('touchstart', e => { e.preventDefault(); keys[k] = true; });
+                btn.addEventListener('touchend', e => { e.preventDefault(); keys[k] = false; });
+                btn.addEventListener('mousedown', () => { keys[k] = true; });
+                btn.addEventListener('mouseup', () => { keys[k] = false; });
+                btn.addEventListener('mouseleave', () => { keys[k] = false; });
+            });
+
+            // 滑鼠拖曳視角與點擊
+            const dom = renderer.domElement;
+            dom.addEventListener('mousedown', e => {
+                isDragging = true; hasMoved = false;
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+            window.addEventListener('mousemove', e => {
+                if (!isDragging || !isStarted) return;
+                const dx = e.clientX - previousMousePosition.x;
+                const dy = e.clientY - previousMousePosition.y;
+                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) hasMoved = true;
+                yaw -= dx * 0.0045;
+                pitch = Math.max(-1.15, Math.min(1.0, pitch - dy * 0.0045));
+                previousMousePosition = { x: e.clientX, y: e.clientY };
+            });
+            window.addEventListener('mouseup', e => {
+                if (isDragging && !hasMoved) checkExhibitClick(e.clientX, e.clientY);
+                isDragging = false;
+            });
+
+            // 觸控拖曳視角與點擊
+            dom.addEventListener('touchstart', e => {
+                if (e.touches.length !== 1) return;
+                isDragging = true; hasMoved = false;
+                previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            });
+            dom.addEventListener('touchmove', e => {
+                if (!isDragging || !isStarted || e.touches.length !== 1) return;
+                const dx = e.touches[0].clientX - previousMousePosition.x;
+                const dy = e.touches[0].clientY - previousMousePosition.y;
+                if (Math.abs(dx) > 4 || Math.abs(dy) > 4) hasMoved = true;
+                yaw -= dx * 0.0055;
+                pitch = Math.max(-1.15, Math.min(1.0, pitch - dy * 0.0055));
+                previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            });
+            dom.addEventListener('touchend', e => {
+                if (isDragging && !hasMoved && e.changedTouches.length) {
+                    checkExhibitClick(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
+                }
+                isDragging = false;
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        /* =========================================================
+           12. 主動畫迴圈
+           ========================================================= */
+        function animate() {
+            requestAnimationFrame(animate);
+            const t = performance.now() * 0.001;
+
+            // 攝影機旋轉
+            const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
+            camera.quaternion.setFromEuler(euler);
+
+            // 第一人稱移動
+            if (isStarted) {
+                const speed = 0.12;
+                const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+                const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+                const nextPos = camera.position.clone();
+                if (keys['KeyW'] || keys['ArrowUp']) nextPos.addScaledVector(forward, speed);
+                if (keys['KeyS'] || keys['ArrowDown']) nextPos.addScaledVector(forward, -speed);
+                if (keys['KeyA'] || keys['ArrowLeft']) nextPos.addScaledVector(right, -speed);
+                if (keys['KeyD'] || keys['ArrowRight']) nextPos.addScaledVector(right, speed);
+
+                // 牆壁與未解鎖閘門邊界
+                nextPos.x = Math.max(-13.2, Math.min(13.2, nextPos.x));
+                nextPos.z = Math.max(-13.8, Math.min(12.2, nextPos.z));
+                if (!isUnlocked && nextPos.z < 3.0) nextPos.z = 3.0;
+                camera.position.copy(nextPos);
+            }
+
+            // 閘門升起開啟
+            if (isUnlocked && gateGroup && gateGroup.position.y < 6.0) {
+                gateGroup.position.y += 0.08;
+                if (gateGroup.position.y >= 6.0) gateGroup.visible = false;
+            }
+
+            // 隱藏密室門開啟
+            if (isSecretDoorOpen && secretDoorGroup && secretDoorGroup.position.y < 4.0) {
+                secretDoorGroup.position.y += 0.06;
+                if (secretDoorGroup.position.y >= 4.0) secretDoorGroup.visible = false;
+            }
+
+            // 展品漂浮旋轉
+            exhibitMeshes.forEach((m, i) => {
+                m.rotation.y = t * 0.6 + i * 0.5;
+                m.position.y = 1.72 + Math.sin(t * 2 + i) * 0.08;
+            });
+
+            // 三大導覽機器人平滑移動
+            guideRobots.forEach(g => {
+                g.mesh.position.lerp(g.targetPos, 0.05);
+            });
+
+            // 無人機巡邏
+            if (droneGroup) {
+                droneGroup.position.x = Math.sin(t * 0.55) * 4.5;
+                droneGroup.position.z = -1.5 + Math.cos(t * 0.55) * 2.5;
+                droneGroup.position.y = 3.2 + Math.sin(t * 2.2) * 0.2;
+                if (droneSpinTimer > 0) {
+                    droneGroup.rotation.y += 0.3;
+                    droneSpinTimer -= 0.016;
+                } else {
+                    droneGroup.rotation.y = t * 0.6;
+                }
+            }
+
+            // 空中火箭與飛船飛行
+            if (rocketGroup) {
+                const a = t * 0.35;
+                rocketGroup.position.set(Math.cos(a) * 8.5, 6.2 + Math.sin(t * 1.5) * 0.25, Math.sin(a) * 7.5 - 2);
+                rocketGroup.rotation.y = -a - Math.PI / 2;
+            }
+            if (airshipGroup) {
+                const a = -t * 0.22;
+                airshipGroup.position.set(Math.cos(a) * 7.2, 6.9 + Math.cos(t * 1.2) * 0.2, Math.sin(a) * 6.5 - 2);
+                airshipGroup.rotation.y = -a + Math.PI / 2;
+            }
+
+            // 鑰匙與密室展品旋轉
+            if (secretKeyGroup && secretKeyGroup.visible) secretKeyGroup.rotation.y = t * 1.8;
+            if (secretCoreGroup) secretCoreGroup.rotation.y = t * 0.9;
+            if (secretCapsuleGroup) secretCapsuleGroup.rotation.y = -t * 0.6;
+            if (secretQuantumGroup) secretQuantumGroup.rotation.y = t * 1.1;
+
+            // 3D 留言板便利貼飛入與輕盈漂浮動畫
+            floatingNotes.forEach(n => {
+                const floatY = n.target.y + Math.sin(t * 2.1 + n.phase) * 0.045;
+                const floatZ = n.target.z + Math.cos(t * 1.6 + n.phase) * 0.02;
+                n.sprite.position.x += (n.target.x - n.sprite.position.x) * 0.08;
+                n.sprite.position.y += (floatY - n.sprite.position.y) * 0.08;
+                n.sprite.position.z += (floatZ - n.sprite.position.z) * 0.08;
+            });
+
+            // 知識星塵緩慢旋轉
+            if (dustParticles) dustParticles.rotation.y = t * 0.04;
+
+            // 低頭可見的手上 3D 小禮物
+            if (handGiftGroup && handGiftGroup.visible) {
+                const forwardH = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+                handGiftGroup.position.set(
+                    camera.position.x + forwardH.x * 0.85,
+                    camera.position.y - 0.82,
+                    camera.position.z + forwardH.z * 0.85
+                );
+                handGiftGroup.rotation.y = yaw + t * 0.5;
+            }
+
+            // 進入展區後定時觸發隨機驚喜考題機器人
+            if (isUnlocked && !surpriseActive && giftCount < 3) {
+                surpriseTimer += 0.016;
+                if (surpriseTimer > 22) triggerSurpriseQuestion();
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
